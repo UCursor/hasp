@@ -1,0 +1,32 @@
+{
+  "name": "hasp-desktop",
+  "version": "0.7.1",
+  "description": "Ultra-light offline desktop utility suite for designers and AI workflows",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/UCursor/hasp.git"
+  },
+  "bin": {
+    "hasp": "./bin/hasp.js"
+  },
+  "scripts": {
+    "postinstall": "node ./bin/postinstall.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "files": [
+    "bin/",
+    "README.md"
+  ]
+}
