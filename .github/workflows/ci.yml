@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main, hasp-gemini]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-gnu:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - run: cargo test --workspace --target x86_64-pc-windows-gnu
+      - run: cargo build --release --workspace --target x86_64-pc-windows-gnu
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release --workspace
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release --workspace

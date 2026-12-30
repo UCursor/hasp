@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hasp-core",
+    "crates/hasp-app",
+]
+
+[workspace.package]
+version = "0.7.1"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

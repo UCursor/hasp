@@ -1,0 +1,64 @@
+﻿namespace blood_core
+
+@export("blood_rgb_pack")
+pub fn rgb_pack(r: u8, g: u8, b: u8) -> u32 {
+    (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+}
+
+@export("blood_blend_channel")
+pub fn blend_channel(dst: u8, src: u8, alpha: u8) -> u8 {
+    let a = alpha.to_u32()
+    let inv = 255 - a
+    (((src.to_u32() * a) + (dst.to_u32() * inv) + 127) / 255).to_u8()
+}
+
+@export("blood_clamp_i32")
+pub fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+@export("blood_rel_lum_q1000")
+pub fn rel_lum_q1000(r: u8, g: u8, b: u8) -> u32 {
+    ((r.to_u32() * 2126) + (g.to_u32() * 7152) + (b.to_u32() * 722)) / 2550
+}
+
+@export("blood_axis_lock_dx")
+pub fn axis_lock_dx(dx: i32, dy: i32) -> i32 {
+    let ax = if dx < 0 { 0 - dx } else { dx }
+    let ay = if dy < 0 { 0 - dy } else { dy }
+    if ax >= ay { dx } else { 0 }
+}
+
+@export("blood_axis_lock_dy")
+pub fn axis_lock_dy(dx: i32, dy: i32) -> i32 {
+    let ax = if dx < 0 { 0 - dx } else { dx }
+    let ay = if dy < 0 { 0 - dy } else { dy }
+    if ax >= ay { 0 } else { dy }
+}
+
+test "test_rgb_pack" {
+    assert rgb_pack(0x12, 0x34, 0x56) == 0x123456
+}
+
+test "test_blend_channel" {
+    assert blend_channel(0, 255, 255) == 255
+    assert blend_channel(200, 100, 0) == 200
+}
+
+test "test_clamp_i32" {
+    assert clamp_i32(-5, 0, 100) == 0
+    assert clamp_i32(150, 0, 100) == 100
+    assert clamp_i32(42, 0, 100) == 42
+}
+
+test "test_rel_lum" {
+    assert rel_lum_q1000(255, 255, 255) == 1000
+    assert rel_lum_q1000(0, 0, 0) == 0
+}
+
+test "test_axis_lock" {
+    assert axis_lock_dx(40, 10) == 40
+    assert axis_lock_dy(40, 10) == 0
+    assert axis_lock_dx(10, 40) == 0
+    assert axis_lock_dy(10, 40) == 40
+}
