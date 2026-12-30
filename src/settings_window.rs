@@ -110,11 +110,12 @@ pub mod ui {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos,
-        GetSystemMetrics, GetWindowRect, IDC_ARROW, IsWindow, IsWindowVisible, KillTimer,
-        LoadCursorW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-        SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos,
-        ShowWindow, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
+        GetSystemMetrics, GetWindowRect, ICON_BIG, ICON_SMALL, IDC_ARROW, IsWindow,
+        IsWindowVisible, KillTimer, LoadCursorW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
+        SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
+        SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_CHAR, WM_CLOSE, WM_DESTROY,
+        WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+        WM_SETCURSOR, WM_SETICON, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW,
         WS_MINIMIZEBOX, WS_POPUP,
     };
     use windows::core::PCWSTR;
@@ -200,6 +201,9 @@ pub mod ui {
         snap: SettingsSnapshot,
         fonts: Fonts,
         icons: IconCache,
+        _icon_big: Option<crate::appicon::AppIcon>,
+        _icon_small: Option<crate::appicon::AppIcon>,
+        title_icon: Option<crate::appicon::AppIcon>,
         installed_apps: Vec<DiscoveredApp>,
         app_query: String,
         app_search_focus: bool,
@@ -1053,7 +1057,7 @@ pub mod ui {
         for (ix, iy, path) in icon_draws {
             let _ = st.icons.draw(st.dib.hdc, &path, ix, iy, 20);
         }
-        if let Some(app_ico) = crate::appicon::create_icon(22) {
+        if let Some(ref app_ico) = st.title_icon {
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
                     st.dib.hdc,
@@ -1600,15 +1604,43 @@ pub mod ui {
 
         let Ok(hinst) = (unsafe { GetModuleHandleW(PCWSTR::null()) }) else { return; };
         let cls: Vec<u16> = CLS_NAME.encode_utf16().chain(std::iter::once(0)).collect();
-        let title: Vec<u16> = "toolbx+".encode_utf16().chain(std::iter::once(0)).collect();
+        let title: Vec<u16> = "hasp".encode_utf16().chain(std::iter::once(0)).collect();
         let arrow = unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() };
-        unsafe { let _ = RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst.into(), lpszClassName: PCWSTR(cls.as_ptr()), hCursor: arrow, ..Default::default() }); }
+        let icon_big = crate::appicon::create_icon(32);
+        let icon_small = crate::appicon::create_icon(16);
+        let title_icon = crate::appicon::create_icon(22);
+        let class_icon = icon_big.as_ref().map(|i| i.handle()).unwrap_or_default();
+        unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: hinst.into(),
+                lpszClassName: PCWSTR(cls.as_ptr()),
+                hCursor: arrow,
+                hIcon: class_icon,
+                ..Default::default()
+            });
+        }
         let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
         let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
         let x = ((sw - WIN_W) / 2).max(0);
         let y = ((sh - WIN_H) / 2).max(0);
 
-        let Ok(hwnd) = (unsafe { CreateWindowExW(Default::default(), PCWSTR(cls.as_ptr()), PCWSTR(title.as_ptr()), WS_POPUP | WS_MINIMIZEBOX, x, y, WIN_W, WIN_H, HWND::default(), None, hinst, None) }) else { return; };
+        let Ok(hwnd) = (unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                PCWSTR(cls.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                WS_POPUP | WS_MINIMIZEBOX,
+                x, y, WIN_W, WIN_H,
+                HWND::default(), None, hinst, None,
+            )
+        }) else { return; };
+        if let Some(ref bi) = icon_big {
+            unsafe { let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(bi.handle().0 as isize)); }
+        }
+        if let Some(ref si) = icon_small {
+            unsafe { let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(si.handle().0 as isize)); }
+        }
 
         let tab = snap.tab.unwrap_or(Tab::Tools);
         let py = nav_row_y(tab, WIN_H) as f32;
@@ -1621,6 +1653,9 @@ pub mod ui {
             hwnd,
             fonts: Fonts::new(&snap.palette.font, snap.palette.text_scale),
             icons: IconCache::new(),
+            _icon_big: icon_big,
+            _icon_small: icon_small,
+            title_icon,
             installed_apps,
             app_query: String::new(),
             app_search_focus: false,
