@@ -37,7 +37,8 @@ jobs:
           mkdir -p dist
           cp target/release/hasp dist/hasp
           cp THIRD_PARTY_NOTICES.md dist/
-          tar -czf dist/hasp-linux-x86_64.tar.gz -C dist hasp THIRD_PARTY_NOTICES.md
+          cp LICENSE dist/
+          tar -czf dist/hasp-linux-x86_64.tar.gz -C dist hasp LICENSE THIRD_PARTY_NOTICES.md
       - uses: actions/upload-artifact@v4
         with:
           name: hasp-linux-x86_64
@@ -58,7 +59,8 @@ jobs:
           mkdir -p dist
           cp target/release/hasp dist/hasp
           cp THIRD_PARTY_NOTICES.md dist/
-          tar -czf dist/${{ matrix.asset }} -C dist hasp THIRD_PARTY_NOTICES.md
+          cp LICENSE dist/
+          tar -czf dist/${{ matrix.asset }} -C dist hasp LICENSE THIRD_PARTY_NOTICES.md
       - uses: actions/upload-artifact@v4
         with:
           name: hasp-macos-arm64
