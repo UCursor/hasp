@@ -6,12 +6,19 @@
 //! - Press `G` at >= 5x to toggle crisp nearest-neighbor `Pixels` mode
 //! - Scroll wheel / `+` `-` / `↑` `↓` zooms live; smooth zoom-out on close.
 
-use crate::hotkey::Hotkey;
+use crate::hotkey::{HOTKEY_ID_ZOOM, Hotkey};
 use crate::look::Palette;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoomTrigger {
+    Preview,
+    Hold(Hotkey),
+    Toggle(Hotkey),
+}
 
 #[cfg(windows)]
 pub fn run_fullscreen_zoom(
-    hold_hk: Option<Hotkey>,
+    trigger: ZoomTrigger,
     initial_scale: u8,
     show_grid_init: bool,
     palette: &Palette,
@@ -19,7 +26,7 @@ pub fn run_fullscreen_zoom(
     use crate::capture::capture_virtual_screen;
     use crate::raster::Canvas;
     use crate::text::win::{Align, CachedDib, Fonts, draw_text_glass};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, BitBlt, GetDC, ReleaseDC, SRCCOPY,
@@ -30,11 +37,11 @@ pub fn run_fullscreen_zoom(
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-        IDC_ARROW, KillTimer, LoadCursorW, MSG, PeekMessageW, PM_REMOVE, PostQuitMessage,
+        IDC_ARROW, KillTimer, LoadCursorW, MSG, PeekMessageW, PM_REMOVE,
         RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow, SW_SHOW,
         SW_SHOWNOACTIVATE, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW,
-        WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WM_HOTKEY, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SETCURSOR,
+        WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
     use windows::core::PCWSTR;
 
@@ -126,7 +133,7 @@ pub fn run_fullscreen_zoom(
     const CLS: &str = "ToolbxPlusFullZoom";
     const HUD_CLS: &str = "ToolbxPlusFullZoomHud";
     const TIMER_ID: usize = 79;
-    const HUD_W: i32 = 276;
+    const HUD_W: i32 = 304;
     const HUD_H: i32 = 34;
 
     struct State {
@@ -146,6 +153,8 @@ pub fn run_fullscreen_zoom(
         last_drawn_nearest: bool,
         show_grid: bool,
         hold_vk: Option<u32>,
+        toggle_label: Option<String>,
+        opened_at: std::time::Instant,
         grace_frames: u8,
         closing: bool,
         prev_plus: bool,
@@ -161,6 +170,7 @@ pub fn run_fullscreen_zoom(
 
     thread_local! {
         static FZ: RefCell<Option<State>> = const { RefCell::new(None) };
+        static FZ_DONE: Cell<bool> = const { Cell::new(false) };
     }
 
     fn key_down(vk: u32) -> bool {
@@ -247,15 +257,17 @@ pub fn run_fullscreen_zoom(
             let src_x = (st.fx - src_w * nx).clamp(0.0, (sw as f32 - src_w).max(0.0));
             let src_y = (st.fy - src_h * ny).clamp(0.0, (sh as f32 - src_h).max(0.0));
 
-            if st.view_dib.ensure(sw, sh) {
-                let len = (sw as usize) * (sh as usize) * 4;
-                let dst = unsafe { std::slice::from_raw_parts_mut(st.view_dib.bits, len) };
-                resample_viewport(&st.src_bytes, sw, sh, dst, src_x, src_y, src_w, src_h, nearest);
-                unsafe {
-                    let hdc = GetDC(st.hwnd);
-                    if !hdc.0.is_null() {
-                        let _ = BitBlt(hdc, 0, 0, sw, sh, st.view_dib.hdc, 0, 0, SRCCOPY);
-                        ReleaseDC(st.hwnd, hdc);
+            if st.view_dib.ensure(sw, sh) && !st.view_dib.bits.is_null() {
+                let len = (sw as usize).saturating_mul(sh as usize).saturating_mul(4);
+                if st.src_bytes.len() >= len {
+                    let dst = unsafe { std::slice::from_raw_parts_mut(st.view_dib.bits, len) };
+                    resample_viewport(&st.src_bytes[..len], sw, sh, dst, src_x, src_y, src_w, src_h, nearest);
+                    unsafe {
+                        let hdc = GetDC(st.hwnd);
+                        if !hdc.0.is_null() {
+                            let _ = BitBlt(hdc, 0, 0, sw, sh, st.view_dib.hdc, 0, 0, SRCCOPY);
+                            ReleaseDC(st.hwnd, hdc);
+                        }
                     }
                 }
             }
@@ -263,25 +275,32 @@ pub fn run_fullscreen_zoom(
             // Sleek theme-matched floating pill.
             st.hud_canvas.clear_transparent();
             st.hud_canvas.fill_squircle_alpha(0, 0, HUD_W, HUD_H, 17.0, st.palette.card, 0.94, Some((st.palette.border, 1.0)));
-            st.hud_dib.ensure(HUD_W, HUD_H);
-            st.hud_dib.copy_from_slice(st.hud_canvas.pixels());
-            let mode_lbl = if nearest { "Pixels" } else { "Smooth" };
-            let txt = format!("{s:.1}×  ·  {mode_lbl}  ·  G mode  ·  Wheel");
-            draw_text_glass(st.hud_dib.bits, HUD_W, HUD_H, &mut st.hud_mask, st.fonts.mono, &txt, 10, 0, HUD_W - 20, HUD_H, st.palette.text, Align::Center);
+            if st.hud_dib.ensure(HUD_W, HUD_H) && !st.hud_dib.bits.is_null() {
+                st.hud_dib.copy_from_slice(st.hud_canvas.pixels());
+                let mode_lbl = if nearest { "Pixels" } else { "Smooth" };
+                let txt = if let Some(ref hk) = st.toggle_label {
+                    format!("{s:.1}×  ·  {mode_lbl}  ·  {hk} or Esc")
+                } else {
+                    format!("{s:.1}×  ·  {mode_lbl}  ·  G mode  ·  Wheel")
+                };
+                draw_text_glass(st.hud_dib.bits, HUD_W, HUD_H, &mut st.hud_mask, st.fonts.mono, &txt, 10, 0, HUD_W - 20, HUD_H, st.palette.text, Align::Center);
 
-            let sdc = unsafe { GetDC(HWND::default()) };
-            let dst = POINT { x: st.screen.x + (sw - HUD_W) / 2, y: st.screen.y + 18 };
-            let sz = SIZE { cx: HUD_W, cy: HUD_H };
-            let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 242, AlphaFormat: AC_SRC_ALPHA as u8 };
-            unsafe {
-                let _ = UpdateLayeredWindow(st.hud_hwnd, sdc, Some(&dst), Some(&sz), st.hud_dib.hdc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
-                ReleaseDC(HWND::default(), sdc);
+                let sdc = unsafe { GetDC(HWND::default()) };
+                if !sdc.0.is_null() {
+                    let dst = POINT { x: st.screen.x + (sw - HUD_W) / 2, y: st.screen.y + 18 };
+                    let sz = SIZE { cx: HUD_W, cy: HUD_H };
+                    let src = POINT { x: 0, y: 0 };
+                    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 242, AlphaFormat: AC_SRC_ALPHA as u8 };
+                    unsafe {
+                        let _ = UpdateLayeredWindow(st.hud_hwnd, sdc, Some(&dst), Some(&sz), st.hud_dib.hdc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
+                        ReleaseDC(HWND::default(), sdc);
+                    }
+                }
             }
         }
 
         if st.closing && (st.cur_scale - 1.0).abs() < 0.04 {
-            unsafe { PostQuitMessage(0); }
+            FZ_DONE.with(|d| d.set(true));
         }
     }
 
@@ -339,6 +358,11 @@ pub fn run_fullscreen_zoom(
     };
 
     let init_s = initial_scale.clamp(2, 12) as f32;
+    let (hold_vk, toggle_label) = match trigger {
+        ZoomTrigger::Preview => (None, None),
+        ZoomTrigger::Hold(hk) => (Some(hk.vk), None),
+        ZoomTrigger::Toggle(hk) => (None, Some(hk.format())),
+    };
     let st = State {
         hwnd,
         hud_hwnd,
@@ -355,7 +379,9 @@ pub fn run_fullscreen_zoom(
         last_drawn_fy: -1.0,
         last_drawn_nearest: false,
         show_grid: show_grid_init,
-        hold_vk: hold_hk.map(|h| h.vk),
+        hold_vk,
+        toggle_label,
+        opened_at: std::time::Instant::now(),
         grace_frames: 10,
         closing: false,
         prev_plus: false,
@@ -368,7 +394,11 @@ pub fn run_fullscreen_zoom(
         hud_mask: CachedDib::default(),
         palette: palette.clone(),
     };
-    FZ.with(|s| *s.borrow_mut() = Some(st));
+    FZ.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() {
+            *g = Some(st);
+        }
+    });
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -377,11 +407,30 @@ pub fn run_fullscreen_zoom(
         let _ = SetTimer(hwnd, TIMER_ID, 14, None);
     }
 
+    FZ_DONE.with(|d| d.set(false));
     let mut msg = MSG::default();
     unsafe {
         loop {
+            if FZ_DONE.with(|d| d.get()) {
+                break;
+            }
             if PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT { break; }
+                // Swallow zoom hotkey so Toggle exits cleanly and never re-queues WM_APP_DO_ZOOM.
+                if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID_ZOOM {
+                    FZ.with(|s| {
+                        if let Ok(mut g) = s.try_borrow_mut()
+                            && let Some(st) = g.as_mut()
+                            && !st.closing
+                            && st.hold_vk.is_none()
+                            && st.opened_at.elapsed() > std::time::Duration::from_millis(180)
+                        {
+                            st.closing = true;
+                            st.target_scale = 1.0;
+                        }
+                    });
+                    continue;
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             } else {
@@ -392,10 +441,10 @@ pub fn run_fullscreen_zoom(
         let _ = DestroyWindow(hud_hwnd);
         let _ = DestroyWindow(hwnd);
     }
-    FZ.with(|s| s.borrow_mut().take().map(|st| st.saved_scale).unwrap_or(initial_scale))
+    FZ.with(|s| s.try_borrow_mut().ok().and_then(|mut g| g.take()).map(|st| st.saved_scale).unwrap_or(initial_scale))
 }
 
 #[cfg(not(windows))]
-pub fn run_fullscreen_zoom(_hold_hk: Option<Hotkey>, initial_scale: u8, _show_grid: bool, _palette: &Palette) -> u8 {
+pub fn run_fullscreen_zoom(_trigger: ZoomTrigger, initial_scale: u8, _show_grid: bool, _palette: &Palette) -> u8 {
     initial_scale
 }

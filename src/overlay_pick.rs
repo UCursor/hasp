@@ -352,10 +352,17 @@ pub fn play_finish_pulse(cx: i32, cy: i32, accent: Rgb) {
 
     let mut canvas = Canvas::transparent(D, D);
     let mut dib = CachedDib::default();
-    dib.ensure(D, D);
+    if !dib.ensure(D, D) {
+        unsafe { let _ = DestroyWindow(hwnd); }
+        return;
+    }
     let start = std::time::Instant::now();
     let dur = 0.22_f32;
     let sdc = unsafe { GetDC(HWND::default()) };
+    if sdc.0.is_null() {
+        unsafe { let _ = DestroyWindow(hwnd); }
+        return;
+    }
     let dst = POINT { x: cx - D / 2, y: cy - D / 2 };
     let sz = SIZE { cx: D, cy: D };
     let src = POINT { x: 0, y: 0 };

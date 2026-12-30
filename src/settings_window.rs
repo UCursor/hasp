@@ -165,6 +165,7 @@ pub mod ui {
         BtnRulerNow,
         HzMinus,
         HzPlus,
+        ZoomModePill(bool),
         ToggleHzGrid,
         BtnZoomPreview,
         PinDensityPill(crate::pin_core::PinDensity),
@@ -853,6 +854,21 @@ pub mod ui {
                 push_t(&mut texts, cx + cw - 98, cy + 18, 50, 32, format!("{}×", st.hz_anim.value.round() as i32), p.text, Align::Center, 2);
                 draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx + cw - 46, cy + 18, 32, 32, "+", false, HitId::HzPlus, &st.hover, &p);
                 cy += 82;
+                st.canvas.fill_squircle(cx, cy, cw, 104, 10.0, card, Some((p.border, 1.0)));
+                push_t(&mut texts, cx + 18, cy + 12, cw - 36, 20, "Shortcut Mode".into(), p.text, Align::Left, 2);
+                push_t(&mut texts, cx + 18, cy + 33, cw - 36, 16, "Choose whether to hold the shortcut or press once to toggle zoom".into(), p.text_secondary, Align::Left, 3);
+                let is_toggle = st.snap.config.is_zoom_toggle();
+                let gap = 10;
+                let pw = (cw - 36 - gap) / 2;
+                for (i, (tog, lbl)) in [(false, "Hold to Zoom"), (true, "Toggle On / Off")].iter().enumerate() {
+                    let px = cx + 18 + i as i32 * (pw + gap);
+                    let sel = *tog == is_toggle;
+                    let id = HitId::ZoomModePill(*tog);
+                    st.canvas.fill_squircle(px, cy + 56, pw, 34, 8.0, if sel { p.accent } else if st.hover.as_ref() == Some(&id) { p.hover } else { card_in }, Some((if sel { p.accent } else { p.border }, 1.0)));
+                    st.hits.push(HitRect { x: px, y: cy + 56, w: pw, h: 34, id });
+                    push_t(&mut texts, px, cy + 56, pw, 34, (*lbl).into(), if sel { p.accent_text } else { p.text }, Align::Center, 2);
+                }
+                cy += 118;
                 draw_row_toggle(&mut st.canvas, &mut st.hits, &mut texts, cy, 62, "Remember Last Zoom", Some("Saves the zoom scale you adjusted live while zooming"), &st.toggle_grid, st.snap.config.hyperzoom_grid, HitId::ToggleHzGrid, &p);
                 cy += 80;
                 draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx, cy, 184, 38, "Zoom Screen Now", true, HitId::BtnZoomPreview, &st.hover, &p);
@@ -1360,6 +1376,11 @@ pub mod ui {
                 st.hz_anim.set_target(st.snap.config.hyperzoom_scale as f32);
                 st.pending.push(SettingsAction::SaveConfig(st.snap.config.clone()));
                 start_timer(st);
+            }
+            HitId::ZoomModePill(toggle) => {
+                st.snap.config.zoom_mode = if toggle { "toggle".into() } else { "hold".into() };
+                st.pending.push(SettingsAction::SaveConfig(st.snap.config.clone()));
+                push_toast(st, if toggle { "Zoom mode: Toggle" } else { "Zoom mode: Hold" }, false);
             }
             HitId::ToggleHzGrid => {
                 st.snap.config.hyperzoom_grid = !st.snap.config.hyperzoom_grid;

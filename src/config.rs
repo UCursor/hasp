@@ -71,6 +71,8 @@ pub struct Config {
     pub hyperzoom_scale: u8,
     #[serde(default = "default_true")]
     pub hyperzoom_grid: bool,
+    #[serde(default = "default_zoom_mode")]
+    pub zoom_mode: String,
 }
 
 fn default_pick_hotkey() -> String { DEFAULT_HOTKEY_PICK.to_string() }
@@ -85,6 +87,7 @@ fn default_true() -> bool { true }
 fn default_style_preset() -> String { "rustyfiles".to_string() }
 fn default_loupe_zoom() -> u8 { 12 }
 fn default_hyperzoom() -> u8 { 3 }
+fn default_zoom_mode() -> String { "hold".to_string() }
 
 impl Default for Config {
     fn default() -> Self {
@@ -118,6 +121,7 @@ impl Default for Config {
             loupe_zoom: default_loupe_zoom(),
             hyperzoom_scale: default_hyperzoom(),
             hyperzoom_grid: true,
+            zoom_mode: default_zoom_mode(),
         }
     }
 }
@@ -141,6 +145,9 @@ impl Config {
     pub fn clamped_hyperzoom(&self) -> u8 {
         if self.hyperzoom_scale == 0 { 3 } else { self.hyperzoom_scale.clamp(2, 12) }
     }
+    pub fn is_zoom_toggle(&self) -> bool {
+        self.zoom_mode.trim().eq_ignore_ascii_case("toggle")
+    }
 
     pub fn load(path: &Path) -> Self {
         let Ok(raw) = std::fs::read_to_string(path) else {
@@ -159,6 +166,9 @@ impl Config {
         if !raw.contains("enable_zoom_hotkey") { cfg.enable_zoom_hotkey = true; }
         if !raw.contains("enable_launch_hotkey") { cfg.enable_launch_hotkey = true; }
         if !raw.contains("pin_save_crops") { cfg.pin_save_crops = true; }
+        if !raw.contains("zoom_mode") || (!cfg.zoom_mode.eq_ignore_ascii_case("hold") && !cfg.zoom_mode.eq_ignore_ascii_case("toggle")) {
+            cfg.zoom_mode = default_zoom_mode();
+        }
         cfg.show_toast = false; // No ugly Windows balloon notifications!
         cfg
     }

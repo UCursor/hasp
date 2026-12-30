@@ -19,30 +19,50 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
     use crate::anim::{BorderBeam, Spring, SpringConfig};
     use crate::app_icon_extract::win::IconCache;
     use crate::color_core::{Rgb, blend_over_rgb};
+    use crate::hotkey::HOTKEY_ID_LAUNCH;
     use crate::launch::execute_entry;
     use crate::launch_spec::{LaunchKind, filter_entries};
     use crate::raster::{Canvas, IconKind};
     use crate::text::win::{Align, CachedDib, Fonts, draw_text, fix_alpha_opaque};
     use std::cell::RefCell;
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, RPC_E_CHANGED_MODE, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
         DwmSetWindowAttribute, DWMWCP_ROUND,
     };
     use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-        GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, MSG, PostQuitMessage,
+        GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, MSG, PostMessageW,
         RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetCursor, SetForegroundWindow,
         SetTimer, SetWindowPos, ShowWindow, SWP_NOMOVE, SWP_NOZORDER, TranslateMessage,
-        WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT,
-        WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
+        WM_NULL, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP,
     };
     use windows::core::PCWSTR;
+
+    struct ComGuard(bool);
+    impl ComGuard {
+        fn enter() -> Self {
+            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let owned = hr.is_ok();
+            let _ = hr == RPC_E_CHANGED_MODE;
+            Self(owned)
+        }
+    }
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
 
     const POPUP_CLS: &str = "ToolbxPlusLauncher";
     const W: i32 = 580;
@@ -66,6 +86,10 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
         sel_y: Spring,
         beam: BorderBeam,
         timer_on: bool,
+        activated: bool,
+        done: bool,
+        opened_at: std::time::Instant,
+        pending_launch: Option<LaunchEntry>,
         outcome: LauncherOutcome,
         last_tick: std::time::Instant,
     }
@@ -85,6 +109,16 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
 
     thread_local! {
         static LSTATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    }
+
+    fn request_close(hwnd: HWND) {
+        LSTATE.with(|s| {
+            if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
+                st.done = true;
+            }
+        });
+        // Wake GetMessageW without touching thread WM_QUIT (prevents double-quit killing host!).
+        unsafe { let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0)); }
     }
 
     fn ensure_timer(hwnd: HWND, st: &mut State, active: bool) {
@@ -171,7 +205,9 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
         let fy = h - FOOTER_H;
         st.canvas.fill_rect(PAD, fy, sw, 1, p.divider);
 
-        st.dib.ensure(w, h);
+        if !st.dib.ensure(w, h) || st.dib.bits.is_null() {
+            return;
+        }
         st.dib.copy_from_slice(st.canvas.pixels());
 
         if st.query.is_empty() {
@@ -224,8 +260,10 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
                 LSTATE.with(|s| {
                     if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
                         paint(hwnd, st);
-                        unsafe {
-                            let _ = BitBlt(hdc, 0, 0, st.dib.width, st.dib.height, st.dib.hdc, 0, 0, SRCCOPY);
+                        if !hdc.0.is_null() && !st.dib.hdc.0.is_null() {
+                            unsafe {
+                                let _ = BitBlt(hdc, 0, 0, st.dib.width, st.dib.height, st.dib.hdc, 0, 0, SRCCOPY);
+                            }
                         }
                     }
                 });
@@ -250,24 +288,30 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
             }
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wparam.0 as u32) && !c.is_control() {
-                    LSTATE.with(|s| {
+                    let resize = LSTATE.with(|s| {
                         if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
                             st.query.push(c);
                             st.selected = 0;
                             let nh = st.window_height();
-                            unsafe {
-                                let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, W, nh, SWP_NOMOVE | SWP_NOZORDER);
-                                let _ = InvalidateRect(hwnd, None, false);
-                            }
                             ensure_timer(hwnd, st, true);
+                            return Some(nh);
                         }
+                        None
                     });
+                    if let Some(nh) = resize {
+                        unsafe {
+                            let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, W, nh, SWP_NOMOVE | SWP_NOZORDER);
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                    }
                 }
                 LRESULT(0)
             }
             WM_KEYDOWN => {
                 let vk = wparam.0 as u16;
                 let mut close = false;
+                let mut resize: Option<i32> = None;
+                let mut redraw = false;
                 LSTATE.with(|s| {
                     if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
                         match vk {
@@ -275,17 +319,13 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
                             x if x == VK_BACK.0 => {
                                 st.query.pop();
                                 st.selected = 0;
-                                let nh = st.window_height();
-                                unsafe {
-                                    let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, W, nh, SWP_NOMOVE | SWP_NOZORDER);
-                                    let _ = InvalidateRect(hwnd, None, false);
-                                }
+                                resize = Some(st.window_height());
                             }
                             x if x == VK_UP.0 => {
                                 if st.selected > 0 {
                                     st.selected -= 1;
                                     ensure_timer(hwnd, st, true);
-                                    unsafe { let _ = InvalidateRect(hwnd, None, false); }
+                                    redraw = true;
                                 }
                             }
                             x if x == VK_DOWN.0 => {
@@ -293,13 +333,13 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
                                 if len > 0 && st.selected + 1 < len {
                                     st.selected += 1;
                                     ensure_timer(hwnd, st, true);
-                                    unsafe { let _ = InvalidateRect(hwnd, None, false); }
+                                    redraw = true;
                                 }
                             }
                             x if x == VK_RETURN.0 => {
                                 let picked = st.visible().get(st.selected).map(|(_, e, _)| (*e).clone());
                                 if let Some(entry) = picked {
-                                    let _ = execute_entry(&entry);
+                                    st.pending_launch = Some(entry.clone());
                                     st.outcome = LauncherOutcome::Launched(entry);
                                 }
                                 close = true;
@@ -308,7 +348,15 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
                         }
                     }
                 });
-                if close { unsafe { PostQuitMessage(0); } }
+                if let Some(nh) = resize {
+                    unsafe {
+                        let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, W, nh, SWP_NOMOVE | SWP_NOZORDER);
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                } else if redraw {
+                    unsafe { let _ = InvalidateRect(hwnd, None, false); }
+                }
+                if close { request_close(hwnd); }
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
@@ -352,19 +400,30 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
                             let idx = ((my - list_y) / ROW_H) as usize;
                             if let Some((_, e, _)) = st.visible().get(idx) {
                                 let entry = (*e).clone();
-                                let _ = execute_entry(&entry);
+                                st.pending_launch = Some(entry.clone());
                                 st.outcome = LauncherOutcome::Launched(entry);
                                 close = true;
                             }
                         }
                     }
                 });
-                if close { unsafe { PostQuitMessage(0); } }
+                if close { request_close(hwnd); }
                 LRESULT(0)
             }
             WM_ACTIVATE => {
-                if (wparam.0 & 0xFFFF) == 0 {
-                    unsafe { PostQuitMessage(0); }
+                let active = (wparam.0 & 0xFFFF) != 0;
+                let close = LSTATE.with(|s| {
+                    if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
+                        if active {
+                            st.activated = true;
+                            return false;
+                        }
+                        return st.activated || st.opened_at.elapsed() > std::time::Duration::from_millis(250);
+                    }
+                    false
+                });
+                if close {
+                    request_close(hwnd);
                 }
                 LRESULT(0)
             }
@@ -372,6 +431,9 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
     }
+
+    // Initialize STA COM for SHGetFileInfoW icon extraction (balanced on drop).
+    let _com = ComGuard::enter();
 
     let Some(hinst) = (unsafe { GetModuleHandleW(PCWSTR::null()) }).ok() else {
         return LauncherOutcome::Cancelled;
@@ -403,6 +465,10 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
         sel_y: Spring::new(init_list_y, SpringConfig::SNAPPY),
         beam: BorderBeam::new(0.28),
         timer_on: false,
+        activated: false,
+        done: false,
+        opened_at: std::time::Instant::now(),
+        pending_launch: None,
         outcome: LauncherOutcome::Cancelled,
         last_tick: std::time::Instant::now(),
     };
@@ -412,7 +478,11 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
     let x = ((sw - W) / 2).max(0);
     let y = ((sh - h) / 3).max(40);
 
-    LSTATE.with(|s| *s.borrow_mut() = Some(st));
+    LSTATE.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() {
+            *g = Some(st);
+        }
+    });
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -423,7 +493,7 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
             HWND::default(), None, hinst, None,
         )
     }) else {
-        let _ = LSTATE.with(|s| s.borrow_mut().take());
+        let _ = LSTATE.with(|s| s.try_borrow_mut().ok().and_then(|mut g| g.take()));
         return LauncherOutcome::Cancelled;
     };
 
@@ -443,11 +513,26 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
         let _ = SetForegroundWindow(hwnd);
         let _ = SetTimer(hwnd, TIMER_ID, 16, None);
     }
-    LSTATE.with(|s| { if let Some(st) = s.borrow_mut().as_mut() { st.timer_on = true; } });
+    LSTATE.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
+            st.timer_on = true;
+        }
+    });
 
     let mut msg = MSG::default();
     unsafe {
-        while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+        loop {
+            let is_done = LSTATE.with(|s| s.try_borrow().ok().and_then(|g| g.as_ref().map(|st| st.done)).unwrap_or(true));
+            if is_done {
+                break;
+            }
+            let r = GetMessageW(&mut msg, HWND::default(), 0, 0).0;
+            if r <= 0 {
+                break;
+            }
+            if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID_LAUNCH {
+                break;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -455,7 +540,17 @@ pub fn run_launcher_popup(entries: &[LaunchEntry], palette: &Palette) -> Launche
         let _ = DestroyWindow(hwnd);
     }
     let _ = COLORREF(0);
-    LSTATE.with(|s| s.borrow_mut().take().map(|st| st.outcome).unwrap_or(LauncherOutcome::Cancelled))
+    let (outcome, pending_launch) = LSTATE.with(|s| {
+        s.try_borrow_mut()
+            .ok()
+            .and_then(|mut g| g.take())
+            .map(|st| (st.outcome, st.pending_launch))
+            .unwrap_or((LauncherOutcome::Cancelled, None))
+    });
+    if let Some(entry) = pending_launch {
+        let _ = execute_entry(&entry);
+    }
+    outcome
 }
 
 #[cfg(not(windows))]

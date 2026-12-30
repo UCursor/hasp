@@ -274,13 +274,28 @@ impl Canvas {
             self.fill_rect(x, y, w, h, color);
             return;
         }
-        let x0 = x.max(0);
-        let y0 = y.max(0);
-        let x1 = x.saturating_add(w).min(self.width);
-        let y1 = y.saturating_add(h).min(self.height);
+        let x0 = x.max(0) as usize;
+        let y0 = y.max(0) as usize;
+        let x1 = x.saturating_add(w).min(self.width).max(0) as usize;
+        let y1 = y.saturating_add(h).min(self.height).max(0) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        // Fast integer Porter-Duff source-over hoisted out of inner loop.
+        let sa = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let inv = 255 - sa;
+        let sb = color.b as u32 * sa;
+        let sg = color.g as u32 * sa;
+        let sr = color.r as u32 * sa;
+        let stride = self.width as usize * 4;
         for py in y0..y1 {
-            for px in x0..x1 {
-                self.blend_px(px, py, color, alpha);
+            let row = py * stride;
+            let row_slice = &mut self.pixels[row + x0 * 4..row + x1 * 4];
+            for px in row_slice.as_chunks_mut::<4>().0 {
+                px[0] = ((sb + px[0] as u32 * inv + 127) / 255) as u8;
+                px[1] = ((sg + px[1] as u32 * inv + 127) / 255) as u8;
+                px[2] = ((sr + px[2] as u32 * inv + 127) / 255) as u8;
+                px[3] = ((sa * 255 + px[3] as u32 * inv + 127) / 255) as u8;
             }
         }
     }

@@ -60,10 +60,15 @@ pub mod win {
     }
 
     fn extract_icon(path: &str) -> Option<HICON> {
-        if path.trim().is_empty() {
+        let trimmed = path.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 260
+            || trimmed.contains('\0')
+            || trimmed.starts_with(r"\\")
+        {
             return None;
         }
-        let w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let w: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
         let mut info = SHFILEINFOW::default();
         let res = unsafe {
             SHGetFileInfoW(

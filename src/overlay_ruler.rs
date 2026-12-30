@@ -77,7 +77,10 @@ pub fn run_ruler(
     use crate::raster::Canvas;
     use crate::shaders::apply_glass_sheen;
     use crate::text::win::{Align, CachedDib, Fonts, draw_text, fix_alpha_opaque};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
     use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, GetDC, GetStockObject, HBRUSH, ReleaseDC,
@@ -90,7 +93,7 @@ pub fn run_ruler(
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-        IDC_CROSS, KillTimer, LWA_ALPHA, LoadCursorW, MSG, PeekMessageW, PM_REMOVE, PostQuitMessage,
+        IDC_CROSS, KillTimer, LWA_ALPHA, LoadCursorW, MSG, PeekMessageW, PM_REMOVE,
         RegisterClassW, SetCursor, SetCursorPos, SetLayeredWindowAttributes, SetTimer,
         SetWindowPos, ShowWindow, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
         SWP_NOZORDER, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WM_DESTROY,
@@ -168,6 +171,14 @@ pub fn run_ruler(
         alpha: f32,
     }
 
+    struct RulerProbeReq {
+        sx: i32,
+        sy: i32,
+        max_w: i32,
+        max_h: i32,
+        skip: [isize; 9],
+    }
+
     struct RulerState {
         screen: crate::capture::VirtualScreen,
         frame: Option<crate::capture::Frame>,
@@ -184,9 +195,21 @@ pub fn run_ruler(
         line_cls: Vec<u16>,
         start: Option<Point>,
         prev_measure: Option<Measure>,
-        uia: Option<crate::uia_probe::win::UiaProbe>,
+        probe_slot: Arc<Mutex<Option<RulerProbeReq>>>,
+        probe_rx: mpsc::Receiver<(Point, Option<crate::uia_probe::ComponentBounds>)>,
+        probe_stop: Arc<AtomicBool>,
         cached_comp: Option<crate::uia_probe::ComponentBounds>,
         last_probe_pt: Point,
+        last_edge_pt: Point,
+        cached_edges: (i32, i32, i32, i32),
+        last_lines: (i32, i32, u8),
+        last_xtag: (i32, i32),
+        last_ytag: (i32, i32),
+        last_box_state: (i32, i32, i32, i32, u8, i32, i32, u8),
+        last_hud_key: String,
+        last_hud_pos: (i32, i32),
+        box_visible: bool,
+        pulse_visible: bool,
         cursor: Point,
         smooth_x: f32,
         smooth_y: f32,
@@ -219,6 +242,7 @@ pub fn run_ruler(
 
     thread_local! {
         static RULER_STATE: RefCell<Option<RulerState>> = const { RefCell::new(None) };
+        static RULER_DONE: Cell<bool> = const { Cell::new(false) };
     }
 
     fn shift_down() -> bool {
@@ -270,11 +294,16 @@ pub fn run_ruler(
         canvas.resize_if_needed(TAG_W, TAG_H);
         canvas.clear_transparent();
         canvas.fill_squircle(0, 0, TAG_W, TAG_H, 4.0, fill, None);
-        dib.ensure(TAG_W, TAG_H);
+        if !dib.ensure(TAG_W, TAG_H) || dib.bits.is_null() {
+            return;
+        }
         dib.copy_from_slice(canvas.pixels());
         draw_text(dib.hdc, font, label, 0, 0, TAG_W, TAG_H, best_fg(fill), Align::Center);
         fix_alpha_opaque(dib.bits, TAG_W, TAG_H);
         let sdc = unsafe { GetDC(HWND::default()) };
+        if sdc.0.is_null() {
+            return;
+        }
         let dst = POINT { x, y };
         let sz = SIZE { cx: TAG_W, cy: TAG_H };
         let src = POINT { x: 0, y: 0 };
@@ -320,34 +349,53 @@ pub fn run_ruler(
         // 4 split crosshair hairlines with center gap (React Bits `gap` prop!).
         let gap = CROSS_GAP;
         let h_alpha: u8 = match st.line_style { LineStyle::Solid => 145, LineStyle::Dashed => 115, LineStyle::Dotted => 85 };
-        unsafe {
-            let lw = (cx - gap - st.screen.x).max(0);
-            let rx = cx + gap;
-            let rw = (st.screen.right() - rx).max(0);
-            let th = (cy - gap - st.screen.y).max(0);
-            let by = cy + gap;
-            let bh = (st.screen.bottom() - by).max(0);
-            let _ = SetWindowPos(st.hline_l_hwnd, HWND::default(), st.screen.x, cy, lw.max(1), 1, SWP_NOZORDER | SWP_NOACTIVATE);
-            let _ = SetWindowPos(st.hline_r_hwnd, HWND::default(), rx, cy, rw.max(1), 1, SWP_NOZORDER | SWP_NOACTIVATE);
-            let _ = SetWindowPos(st.vline_t_hwnd, HWND::default(), cx, st.screen.y, 1, th.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
-            let _ = SetWindowPos(st.vline_b_hwnd, HWND::default(), cx, by, 1, bh.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
-            let _ = SetLayeredWindowAttributes(st.hline_l_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
-            let _ = SetLayeredWindowAttributes(st.hline_r_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
-            let _ = SetLayeredWindowAttributes(st.vline_t_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
-            let _ = SetLayeredWindowAttributes(st.vline_b_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
+        if st.last_lines != (cx, cy, h_alpha) {
+            let alpha_changed = st.last_lines.2 != h_alpha;
+            st.last_lines = (cx, cy, h_alpha);
+            unsafe {
+                let lw = (cx - gap - st.screen.x).max(0);
+                let rx = cx + gap;
+                let rw = (st.screen.right() - rx).max(0);
+                let th = (cy - gap - st.screen.y).max(0);
+                let by = cy + gap;
+                let bh = (st.screen.bottom() - by).max(0);
+                let _ = SetWindowPos(st.hline_l_hwnd, HWND::default(), st.screen.x, cy, lw.max(1), 1, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(st.hline_r_hwnd, HWND::default(), rx, cy, rw.max(1), 1, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(st.vline_t_hwnd, HWND::default(), cx, st.screen.y, 1, th.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(st.vline_b_hwnd, HWND::default(), cx, by, 1, bh.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
+                if alpha_changed {
+                    let _ = SetLayeredWindowAttributes(st.hline_l_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
+                    let _ = SetLayeredWindowAttributes(st.hline_r_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
+                    let _ = SetLayeredWindowAttributes(st.vline_t_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
+                    let _ = SetLayeredWindowAttributes(st.vline_b_hwnd, COLORREF(0), h_alpha, LWA_ALPHA);
+                }
+            }
         }
 
-        // Edge coordinate pill tags (React Bits `showCoordinates`!).
+        // Edge coordinate pill tags (React Bits `showCoordinates`!). Only redraw when moved/changed.
         let xtag_x = (cx - TAG_W / 2).clamp(st.screen.x + 4, st.screen.right() - TAG_W - 4);
         let ytag_y = (cy - TAG_H / 2).clamp(st.screen.y + 4, st.screen.bottom() - TAG_H - 4);
-        push_tag(st.xtag_hwnd, xtag_x, st.screen.y + 8, &format!("{}", st.cursor.x - st.screen.x), accent, &mut st.tag_canvas, &mut st.tag_dib, st.fonts.mono);
-        push_tag(st.ytag_hwnd, st.screen.x + 8, ytag_y, &format!("{}", st.cursor.y - st.screen.y), accent, &mut st.tag_canvas, &mut st.tag_dib, st.fonts.mono);
+        let rel_x = st.cursor.x - st.screen.x;
+        let rel_y = st.cursor.y - st.screen.y;
+        if st.last_xtag != (xtag_x, rel_x) {
+            st.last_xtag = (xtag_x, rel_x);
+            push_tag(st.xtag_hwnd, xtag_x, st.screen.y + 8, &format!("{rel_x}"), accent, &mut st.tag_canvas, &mut st.tag_dib, st.fonts.mono);
+        }
+        if st.last_ytag != (ytag_y, rel_y) {
+            st.last_ytag = (ytag_y, rel_y);
+            push_tag(st.ytag_hwnd, st.screen.x + 8, ytag_y, &format!("{rel_y}"), accent, &mut st.tag_canvas, &mut st.tag_dib, st.fonts.mono);
+        }
+
+        // Drain latest background UIA hover probe result (zero UI stall!).
+        while let Ok((_pt, res)) = st.probe_rx.try_recv() {
+            st.cached_comp = res;
+        }
 
         // Live UI component wrapping (ON by default! Press Space to toggle, hold Ctrl for freestyle!).
         let mut spacing_label: Option<String> = None;
         let goal = if st.start.is_none() && st.spacing_mode && !freestyle {
-            let moved = (st.cursor.x - st.last_probe_pt.x).abs() >= 2
-                || (st.cursor.y - st.last_probe_pt.y).abs() >= 2;
+            let moved = (i64::from(st.cursor.x) - i64::from(st.last_probe_pt.x)).abs() >= 3
+                || (i64::from(st.cursor.y) - i64::from(st.last_probe_pt.y)).abs() >= 3;
             if moved {
                 st.last_probe_pt = st.cursor;
                 let skip = [
@@ -361,19 +409,30 @@ pub fn run_ruler(
                     st.box_hwnd.0 as isize,
                     st.pulse_hwnd.0 as isize,
                 ];
-                st.cached_comp = st.uia.as_mut().and_then(|u| {
-                    u.probe(st.cursor.x, st.cursor.y, st.screen.width, st.screen.height, &skip)
-                });
+                if let Ok(mut slot) = st.probe_slot.try_lock() {
+                    *slot = Some(RulerProbeReq {
+                        sx: st.cursor.x,
+                        sy: st.cursor.y,
+                        max_w: st.screen.width,
+                        max_h: st.screen.height,
+                        skip,
+                    });
+                }
+            }
+            // Cache contrast-ray scan per cursor pixel so idle frames cost 0 scans!
+            if st.cursor != st.last_edge_pt && let Some(ref f) = st.frame {
+                st.last_edge_pt = st.cursor;
+                st.cached_edges = find_edges(f, st.cursor.x, st.cursor.y);
             }
             if let Some(ref cb) = st.cached_comp {
                 // Also compare against contrast-ray box and prefer the tighter visual control!
-                let (use_x, use_y, use_w, use_h, lbl) = if let Some(ref f) = st.frame {
-                    let (l, r, u, d) = find_edges(f, st.cursor.x, st.cursor.y);
+                let (use_x, use_y, use_w, use_h, lbl) = if st.frame.is_some() {
+                    let (l, r, u, d) = st.cached_edges;
                     let ew = l + r;
                     let eh = u + d;
-                    let e_area = (ew as i64) * (eh as i64);
-                    let u_area = (cb.width as i64) * (cb.height as i64);
-                    if ew >= 10 && eh >= 10 && ew <= 900 && eh <= 500 && e_area * 10 < u_area * 7 {
+                    let e_area = (ew as i64).saturating_mul(eh as i64);
+                    let u_area = (cb.width as i64).saturating_mul(cb.height as i64);
+                    if ew >= 10 && eh >= 10 && ew <= 900 && eh <= 500 && e_area.saturating_mul(10) < u_area.saturating_mul(7) {
                         (st.cursor.x - l, st.cursor.y - u, ew, eh, format!("{ew} × {eh} px"))
                     } else {
                         let t = if cb.name.trim().is_empty() {
@@ -388,8 +447,8 @@ pub fn run_ruler(
                 };
                 spacing_label = Some(lbl);
                 Some((use_x as f32, use_y as f32, use_w.max(10) as f32, use_h.max(10) as f32))
-            } else if let Some(ref f) = st.frame {
-                let (l, r, u, d) = find_edges(f, st.cursor.x, st.cursor.y);
+            } else if st.frame.is_some() {
+                let (l, r, u, d) = st.cached_edges;
                 spacing_label = Some(format!("←{l}px  →{r}px  ↑{u}px  ↓{d}px"));
                 Some(((st.cursor.x - l) as f32, (st.cursor.y - u) as f32, (l + r).max(12) as f32, (u + d).max(12) as f32))
             } else {
@@ -399,72 +458,116 @@ pub fn run_ruler(
             None
         };
         let lock_k = 1.0 - (-dt / 0.065).exp();
-        if let Some((gx, gy, gw, gh)) = goal {
-            st.lock.x += (gx - st.lock.x) * lock_k;
-            st.lock.y += (gy - st.lock.y) * lock_k;
-            st.lock.w += (gw - st.lock.w) * lock_k;
-            st.lock.h += (gh - st.lock.h) * lock_k;
-            st.lock.alpha += (1.0 - st.lock.alpha) * lock_k;
+        if let Some((gx, gy, gw, gh)) = goal
+            && gx.is_finite()
+            && gy.is_finite()
+            && gw.is_finite()
+            && gh.is_finite()
+        {
+            if !st.lock.x.is_finite() || !st.lock.y.is_finite() || !st.lock.w.is_finite() || !st.lock.h.is_finite() {
+                st.lock.x = gx;
+                st.lock.y = gy;
+                st.lock.w = gw;
+                st.lock.h = gh;
+            }
+            if (gx - st.lock.x).abs() < 0.6 && (gy - st.lock.y).abs() < 0.6 && (gw - st.lock.w).abs() < 0.6 && (gh - st.lock.h).abs() < 0.6 {
+                st.lock.x = gx;
+                st.lock.y = gy;
+                st.lock.w = gw;
+                st.lock.h = gh;
+            } else {
+                st.lock.x += (gx - st.lock.x) * lock_k;
+                st.lock.y += (gy - st.lock.y) * lock_k;
+                st.lock.w += (gw - st.lock.w) * lock_k;
+                st.lock.h += (gh - st.lock.h) * lock_k;
+            }
+            if (1.0 - st.lock.alpha).abs() < 0.015 {
+                st.lock.alpha = 1.0;
+            } else {
+                st.lock.alpha += (1.0 - st.lock.alpha) * lock_k;
+            }
         } else {
             st.lock.alpha += (0.0 - st.lock.alpha) * (1.0 - (-dt / 0.09).exp());
-            if st.lock.alpha < 0.01 { st.lock.alpha = 0.0; }
+            if st.lock.alpha < 0.015 { st.lock.alpha = 0.0; }
         }
 
-        // Render box overlay (measurement box OR target-lock corner brackets).
+        let max_box_w = st.screen.width.clamp(64, 2560);
+        let max_box_h = st.screen.height.clamp(64, 2560);
+        let style_id: u8 = match st.line_style { LineStyle::Solid => 0, LineStyle::Dashed => 1, LineStyle::Dotted => 2 };
+
+        // Render box overlay ONLY when rect/style/alpha changed (eliminates 280MB/s DWM churn!).
         if let Some(start) = st.start {
             let m = measure(start, st.cursor, snap);
             st.last_measure = Some(m);
             let pad = 12i32;
             let bx = start.x.min(m.end.x) - pad;
             let by = start.y.min(m.end.y) - pad;
-            let bw = (m.width as i32 + pad * 2).clamp(28, 4096);
-            let bh = (m.height as i32 + pad * 2).clamp(28, 4096);
-            st.box_canvas.resize_if_needed(bw, bh);
-            st.box_canvas.clear_transparent();
-            let x0 = start.x - bx;
-            let y0 = start.y - by;
-            let x1 = m.end.x - bx;
-            let y1 = m.end.y - by;
-            let rx = x0.min(x1);
-            let ry = y0.min(y1);
-            let rw = (x1 - x0).abs().max(1);
-            let rh = (y1 - y0).abs().max(1);
-            if rw > 2 && rh > 2 {
-                st.box_canvas.fill_rect_alpha(rx, ry, rw, rh, accent, 0.08);
-                st.box_canvas.draw_brackets_aa(rx as f32, ry as f32, rw as f32, rh as f32, 1.8, line_c, 0.92);
+            let bw = (m.width.clamp(0, max_box_w as i64) as i32 + pad * 2).clamp(28, max_box_w);
+            let bh = (m.height.clamp(0, max_box_h as i64) as i32 + pad * 2).clamp(28, max_box_h);
+            let key = (bx, by, bw, bh, 1u8, m.end.x - start.x, m.end.y - start.y, style_id);
+            if st.last_box_state != key || !st.box_visible {
+                st.last_box_state = key;
+                st.box_canvas.resize_if_needed(bw, bh);
+                st.box_canvas.clear_transparent();
+                let x0 = start.x - bx;
+                let y0 = start.y - by;
+                let x1 = m.end.x - bx;
+                let y1 = m.end.y - by;
+                let rx = x0.min(x1);
+                let ry = y0.min(y1);
+                let rw = (x1 - x0).abs().max(1);
+                let rh = (y1 - y0).abs().max(1);
+                if rw > 2 && rh > 2 {
+                    st.box_canvas.fill_rect_alpha(rx, ry, rw, rh, accent, 0.08);
+                    st.box_canvas.draw_brackets_aa(rx as f32, ry as f32, rw as f32, rh as f32, 1.8, line_c, 0.92);
+                }
+                // Diagonal measurement line with style (solid / dashed / dotted).
+                draw_styled_line(&mut st.box_canvas, x0 as f32, y0 as f32, x1 as f32, y1 as f32, 1.8, accent, st.line_style);
+                st.box_canvas.fill_circle_aa(x0 as f32, y0 as f32, 3.8, accent, 1.0);
+                st.box_canvas.fill_circle_aa(x1 as f32, y1 as f32, 3.8, accent, 1.0);
+                st.box_canvas.premultiply_alpha();
+                if st.box_dib.ensure(bw, bh) && !st.box_dib.bits.is_null() {
+                    st.box_dib.copy_from_slice(st.box_canvas.pixels());
+                    present_layered(st.box_hwnd, bx, by, bw, bh, st.box_dib.hdc);
+                    st.box_visible = true;
+                }
             }
-            // Diagonal measurement line with style (solid / dashed / dotted).
-            draw_styled_line(&mut st.box_canvas, x0 as f32, y0 as f32, x1 as f32, y1 as f32, 1.8, accent, st.line_style);
-            st.box_canvas.fill_circle_aa(x0 as f32, y0 as f32, 3.8, accent, 1.0);
-            st.box_canvas.fill_circle_aa(x1 as f32, y1 as f32, 3.8, accent, 1.0);
-            st.box_canvas.premultiply_alpha();
-            st.box_dib.ensure(bw, bh);
-            st.box_dib.copy_from_slice(st.box_canvas.pixels());
-            present_layered(st.box_hwnd, bx, by, bw, bh, st.box_dib.hdc);
         } else if st.lock.alpha > 0.02 {
             let bx = st.lock.x.floor() as i32 - 4;
             let by = st.lock.y.floor() as i32 - 4;
-            let bw = (st.lock.w.ceil() as i32 + 8).clamp(24, 4096);
-            let bh = (st.lock.h.ceil() as i32 + 28).clamp(44, 4096);
-            st.box_canvas.resize_if_needed(bw, bh);
-            st.box_canvas.clear_transparent();
-            st.box_canvas.draw_brackets_aa(4.0, 4.0, st.lock.w, st.lock.h, 2.0, accent, st.lock.alpha * 0.95);
-            let lx = (4.0 + st.lock.w * 0.5) as i32;
-            let ly = (4.0 + st.lock.h * 0.5) as i32;
-            // Subtle center crosshair ticks inside locked target.
-            st.box_canvas.fill_rect_alpha(4, ly, st.lock.w as i32, 1, accent, st.lock.alpha * 0.45);
-            st.box_canvas.fill_rect_alpha(lx, 4, 1, st.lock.h as i32, accent, st.lock.alpha * 0.45);
-            let tw = 88.min(bw - 8).max(48);
-            st.box_canvas.fill_squircle((bw - tw) / 2, st.lock.h.ceil() as i32 + 6, tw, 18, 4.0, accent, None);
-            st.box_canvas.premultiply_alpha();
-            st.box_dib.ensure(bw, bh);
-            st.box_dib.copy_from_slice(st.box_canvas.pixels());
-            let dim = format!("{} × {}", st.lock.w.max(0.0).round() as i32, st.lock.h.max(0.0).round() as i32);
-            draw_text(st.box_dib.hdc, st.fonts.mono, &dim, (bw - tw) / 2, st.lock.h.ceil() as i32 + 6, tw, 18, best_fg(accent), Align::Center);
-            present_layered(st.box_hwnd, bx, by, bw, bh, st.box_dib.hdc);
+            let bw = (st.lock.w.ceil().clamp(0.0, max_box_w as f32) as i32 + 8).clamp(24, max_box_w);
+            let bh = (st.lock.h.ceil().clamp(0.0, max_box_h as f32) as i32 + 28).clamp(44, max_box_h);
+            let aq = (st.lock.alpha * 64.0).round() as u8;
+            let key = (bx, by, bw, bh, 2u8, st.lock.w.round() as i32, st.lock.h.round() as i32, aq);
+            if st.last_box_state != key || !st.box_visible {
+                st.last_box_state = key;
+                st.box_canvas.resize_if_needed(bw, bh);
+                st.box_canvas.clear_transparent();
+                st.box_canvas.draw_brackets_aa(4.0, 4.0, st.lock.w, st.lock.h, 2.0, accent, st.lock.alpha * 0.95);
+                let lx = (4.0 + st.lock.w * 0.5) as i32;
+                let ly = (4.0 + st.lock.h * 0.5) as i32;
+                // Subtle center crosshair ticks inside locked target.
+                st.box_canvas.fill_rect_alpha(4, ly, st.lock.w as i32, 1, accent, st.lock.alpha * 0.45);
+                st.box_canvas.fill_rect_alpha(lx, 4, 1, st.lock.h as i32, accent, st.lock.alpha * 0.45);
+                let tw = 88.min(bw - 8).max(48);
+                let pill_y = st.lock.h.ceil().min((bh - 24).max(0) as f32) as i32 + 6;
+                st.box_canvas.fill_squircle((bw - tw) / 2, pill_y, tw, 18, 4.0, accent, None);
+                st.box_canvas.premultiply_alpha();
+                if st.box_dib.ensure(bw, bh) && !st.box_dib.bits.is_null() {
+                    st.box_dib.copy_from_slice(st.box_canvas.pixels());
+                    let dim = format!("{} × {}", st.lock.w.max(0.0).round() as i32, st.lock.h.max(0.0).round() as i32);
+                    draw_text(st.box_dib.hdc, st.fonts.mono, &dim, (bw - tw) / 2, pill_y, tw, 18, best_fg(accent), Align::Center);
+                    present_layered(st.box_hwnd, bx, by, bw, bh, st.box_dib.hdc);
+                    st.box_visible = true;
+                }
+            }
         } else {
             st.last_measure = None;
-            unsafe { let _ = ShowWindow(st.box_hwnd, SW_HIDE); }
+            if st.box_visible {
+                unsafe { let _ = ShowWindow(st.box_hwnd, SW_HIDE); }
+                st.box_visible = false;
+                st.last_box_state = (0, 0, 0, 0, 0, 0, 0, 0);
+            }
         }
 
         // Expanding `clickPulse` ring overlay (React Bits `clickPulse`!).
@@ -475,24 +578,19 @@ pub fn run_ruler(
             st.pulse_canvas.clear_transparent();
             st.pulse_canvas.draw_pulse_ring(pd as f32 * 0.5, pd as f32 * 0.5, (p.age / 0.55).clamp(0.0, 1.0), 1.8, accent, 0.92);
             st.pulse_canvas.premultiply_alpha();
-            st.pulse_dib.ensure(pd, pd);
-            st.pulse_dib.copy_from_slice(st.pulse_canvas.pixels());
-            present_layered(st.pulse_hwnd, p.x - pd / 2, p.y - pd / 2, pd, pd, st.pulse_dib.hdc);
-        } else {
+            if st.pulse_dib.ensure(pd, pd) && !st.pulse_dib.bits.is_null() {
+                st.pulse_dib.copy_from_slice(st.pulse_canvas.pixels());
+                present_layered(st.pulse_hwnd, p.x - pd / 2, p.y - pd / 2, pd, pd, st.pulse_dib.hdc);
+                st.pulse_visible = true;
+            }
+        } else if st.pulse_visible {
             unsafe { let _ = ShowWindow(st.pulse_hwnd, SW_HIDE); }
+            st.pulse_visible = false;
         }
 
-        // Glass HUD card.
-        st.hud_canvas.clear(bg);
-        st.hud_canvas.fill_squircle(0, 0, HUD_W, HUD_H, 14.0, bg, Some((border, 1.1)));
-        apply_glass_sheen(&mut st.hud_canvas, 0, 0, HUD_W, 44, st.palette.is_dark, 0.72);
-        st.hud_canvas.fill_squircle(HUD_W - 36, 12, 22, 22, 6.0, swatch, Some((border, 1.0)));
-
-        st.hud_dib.ensure(HUD_W, HUD_H);
-        st.hud_dib.copy_from_slice(st.hud_canvas.pixels());
-
+        // Glass HUD card (only redraw/compose when content or position changed!).
         let mode_badge = if freestyle { "FREESTYLE" } else { st.line_style.label() };
-        if let Some(m) = st.last_measure {
+        let (title_txt, l2_txt, l3_txt, l2_col) = if let Some(m) = st.last_measure {
             let primary = format_box_line(m.width, m.height);
             let dist = format_val(m.distance_px, dpi, st.unit, st.use_rem);
             let ang = format_angle(m.angle_deg);
@@ -504,28 +602,14 @@ pub fn run_ruler(
             } else {
                 format!("{} · {} DPI · {} · {} guides", swatch.to_hex_lower(), dpi, mode_badge, st.guide_hwnds.len())
             };
-            draw_text(st.hud_dib.hdc, st.fonts.mono_lg, &primary, 14, 10, HUD_W - 56, 24, line_c, Align::Left);
-            draw_text(st.hud_dib.hdc, st.fonts.mono, &l2, 14, 38, HUD_W - 28, 20, muted, Align::Left);
-            draw_text(st.hud_dib.hdc, st.fonts.small, &l3, 14, 62, HUD_W - 28, 18, muted, Align::Left);
+            (primary, l2, l3, muted)
         } else if let Some(ref sp) = spacing_label {
-            draw_text(st.hud_dib.hdc, st.fonts.mono_lg, "Target Lock / Gaps", 14, 10, HUD_W - 56, 24, line_c, Align::Left);
-            draw_text(st.hud_dib.hdc, st.fonts.mono, sp, 14, 40, HUD_W - 28, 22, accent, Align::Left);
-            draw_text(st.hud_dib.hdc, st.fonts.small, "Space toggle · Enter copy · Drag box", 14, 64, HUD_W - 28, 18, muted, Align::Left);
+            ("Target Lock / Gaps".to_string(), sp.clone(), "Space toggle · Enter copy · Drag box".to_string(), accent)
         } else {
             let pos = format!("x {}  y {}  ·  {} DPI", st.cursor.x - st.screen.x, st.cursor.y - st.screen.y, dpi);
             let sub = format!("{} · {} · {} guides · {}", if st.use_rem { "rem" } else { st.unit.label() }, mode_badge, st.guide_hwnds.len(), swatch.to_hex_lower());
-            draw_text(st.hud_dib.hdc, st.fonts.mono_lg, &pos, 14, 10, HUD_W - 56, 24, line_c, Align::Left);
-            draw_text(st.hud_dib.hdc, st.fonts.small, &sub, 14, 40, HUD_W - 28, 20, muted, Align::Left);
-            draw_text(st.hud_dib.hdc, st.fonts.small, "Drag measure · Hold Ctrl freestyle · Space lock", 14, 63, HUD_W - 28, 18, muted, Align::Left);
-        }
-
-        draw_text(
-            st.hud_dib.hdc,
-            st.fonts.small,
-            "S style · Space lock · M cmp · G guide · U unit · A 45°",
-            10, HUD_H - 26, HUD_W - 20, 18, muted, Align::Center,
-        );
-        fix_alpha_opaque(st.hud_dib.bits, HUD_W, HUD_H);
+            (pos, sub, "Drag measure · Hold Ctrl freestyle · Space lock".to_string(), muted)
+        };
 
         let mut hx = st.cursor.x + 22;
         let mut hy = st.cursor.y + 22;
@@ -533,7 +617,37 @@ pub fn run_ruler(
         if hy + HUD_H > st.screen.bottom() { hy = st.cursor.y - HUD_H - 22; }
         hx = hx.max(st.screen.x);
         hy = hy.max(st.screen.y);
-        present_layered(st.hud_hwnd, hx, hy, HUD_W, HUD_H, st.hud_dib.hdc);
+
+        let hud_key = format!("{title_txt}|{l2_txt}|{l3_txt}|{}", swatch.to_hex_lower());
+        if hud_key != st.last_hud_key {
+            st.last_hud_key = hud_key;
+            st.last_hud_pos = (hx, hy);
+            st.hud_canvas.clear(bg);
+            st.hud_canvas.fill_squircle(0, 0, HUD_W, HUD_H, 14.0, bg, Some((border, 1.1)));
+            apply_glass_sheen(&mut st.hud_canvas, 0, 0, HUD_W, 44, st.palette.is_dark, 0.72);
+            st.hud_canvas.fill_squircle(HUD_W - 36, 12, 22, 22, 6.0, swatch, Some((border, 1.0)));
+
+            if !st.hud_dib.ensure(HUD_W, HUD_H) || st.hud_dib.bits.is_null() {
+                return;
+            }
+            st.hud_dib.copy_from_slice(st.hud_canvas.pixels());
+            draw_text(st.hud_dib.hdc, st.fonts.mono_lg, &title_txt, 14, 10, HUD_W - 56, 24, line_c, Align::Left);
+            draw_text(st.hud_dib.hdc, st.fonts.mono, &l2_txt, 14, 38, HUD_W - 28, 20, l2_col, Align::Left);
+            draw_text(st.hud_dib.hdc, st.fonts.small, &l3_txt, 14, 62, HUD_W - 28, 18, muted, Align::Left);
+            draw_text(
+                st.hud_dib.hdc,
+                st.fonts.small,
+                "S style · Space lock · M cmp · G guide · U unit · A 45°",
+                10, HUD_H - 26, HUD_W - 20, 18, muted, Align::Center,
+            );
+            fix_alpha_opaque(st.hud_dib.bits, HUD_W, HUD_H);
+            present_layered(st.hud_hwnd, hx, hy, HUD_W, HUD_H, st.hud_dib.hdc);
+        } else if st.last_hud_pos != (hx, hy) {
+            st.last_hud_pos = (hx, hy);
+            unsafe {
+                let _ = SetWindowPos(st.hud_hwnd, HWND::default(), hx, hy, HUD_W, HUD_H, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
     }
 
     fn draw_styled_line(canvas: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, col: Rgb, style: LineStyle) {
@@ -565,7 +679,13 @@ pub fn run_ruler(
     }
 
     fn present_layered(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, hdc_src: windows::Win32::Graphics::Gdi::HDC) {
+        if hdc_src.0.is_null() || w <= 0 || h <= 0 {
+            return;
+        }
         let sdc = unsafe { GetDC(HWND::default()) };
+        if sdc.0.is_null() {
+            return;
+        }
         let dst = POINT { x, y };
         let sz = SIZE { cx: w, cy: h };
         let src = POINT { x: 0, y: 0 };
@@ -617,7 +737,8 @@ pub fn run_ruler(
                     false
                 });
                 if done {
-                    unsafe { let _ = ReleaseCapture(); PostQuitMessage(0); }
+                    RULER_DONE.with(|d| d.set(true));
+                    unsafe { let _ = ReleaseCapture(); }
                 }
                 LRESULT(0)
             }
@@ -641,7 +762,8 @@ pub fn run_ruler(
                     false
                 });
                 if done {
-                    unsafe { let _ = ReleaseCapture(); PostQuitMessage(0); }
+                    RULER_DONE.with(|d| d.set(true));
+                    unsafe { let _ = ReleaseCapture(); }
                 }
                 LRESULT(0)
             }
@@ -668,7 +790,7 @@ pub fn run_ruler(
                     }
                     false
                 });
-                if exit { unsafe { let _ = ReleaseCapture(); PostQuitMessage(0); } }
+                if exit { RULER_DONE.with(|d| d.set(true)); unsafe { let _ = ReleaseCapture(); } }
                 LRESULT(0)
             }
             WM_KEYDOWN | WM_KEYUP => {
@@ -737,7 +859,7 @@ pub fn run_ruler(
                         }
                     }
                 });
-                if exit { unsafe { let _ = ReleaseCapture(); PostQuitMessage(0); } }
+                if exit { RULER_DONE.with(|d| d.set(true)); unsafe { let _ = ReleaseCapture(); } }
                 LRESULT(0)
             }
             WM_DESTROY => LRESULT(0),
@@ -781,6 +903,31 @@ pub fn run_ruler(
     let pulse_hwnd = make_layered(84, 84).ok()?;
     let hud_hwnd = make_layered(HUD_W, HUD_H).ok()?;
 
+    // Background STA UIA worker: keeps COM off the main UI thread and prevents low-end stalls!
+    let probe_slot: Arc<Mutex<Option<RulerProbeReq>>> = Arc::new(Mutex::new(None));
+    let probe_stop = Arc::new(AtomicBool::new(false));
+    let (probe_tx, probe_rx) = mpsc::channel::<(Point, Option<crate::uia_probe::ComponentBounds>)>();
+    {
+        let slot = Arc::clone(&probe_slot);
+        let stop = Arc::clone(&probe_stop);
+        let _ = std::thread::Builder::new()
+            .name("hasp-ruler-uia".into())
+            .spawn(move || {
+                let mut uia = crate::uia_probe::win::UiaProbe::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let req = slot.lock().ok().and_then(|mut g| g.take());
+                    if let Some(r) = req {
+                        let res = uia
+                            .as_mut()
+                            .and_then(|u| u.probe(r.sx, r.sy, r.max_w, r.max_h, &r.skip));
+                        let _ = probe_tx.send((Point { x: r.sx, y: r.sy }, res));
+                    } else {
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                }
+            });
+    }
+
     let st = RulerState {
         screen,
         frame,
@@ -797,9 +944,21 @@ pub fn run_ruler(
         line_cls,
         start: None,
         prev_measure: None,
-        uia: crate::uia_probe::win::UiaProbe::new(),
+        probe_slot,
+        probe_rx,
+        probe_stop: Arc::clone(&probe_stop),
         cached_comp: None,
         last_probe_pt: Point { x: i32::MIN, y: i32::MIN },
+        last_edge_pt: Point { x: i32::MIN, y: i32::MIN },
+        cached_edges: (0, 0, 0, 0),
+        last_lines: (i32::MIN, i32::MIN, u8::MAX),
+        last_xtag: (i32::MIN, i32::MIN),
+        last_ytag: (i32::MIN, i32::MIN),
+        last_box_state: (0, 0, 0, 0, 0, 0, 0, 0),
+        last_hud_key: String::new(),
+        last_hud_pos: (i32::MIN, i32::MIN),
+        box_visible: false,
+        pulse_visible: false,
         cursor: Point { x: pt.x, y: pt.y },
         smooth_x: pt.x as f32,
         smooth_y: pt.y as f32,
@@ -830,8 +989,16 @@ pub fn run_ruler(
         pulse_dib: CachedDib::default(),
     };
 
-    RULER_STATE.with(|s| *s.borrow_mut() = Some(st));
-    RULER_STATE.with(|s| { if let Some(st) = s.borrow_mut().as_mut() { tick_and_render(st); } });
+    RULER_STATE.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() {
+            *g = Some(st);
+        }
+    });
+    RULER_STATE.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() {
+            tick_and_render(st);
+        }
+    });
 
     unsafe {
         let _ = ShowWindow(bg_hwnd, SW_SHOW);
@@ -843,13 +1010,17 @@ pub fn run_ruler(
         let _ = ShowWindow(xtag_hwnd, SW_SHOWNOACTIVATE);
         let _ = ShowWindow(ytag_hwnd, SW_SHOWNOACTIVATE);
         let _ = ShowWindow(hud_hwnd, SW_SHOWNOACTIVATE);
-        let _ = SetTimer(bg_hwnd, TIMER_ID, 12, None);
+        let _ = SetTimer(bg_hwnd, TIMER_ID, 16, None);
         SetCapture(bg_hwnd);
     }
 
+    RULER_DONE.with(|d| d.set(false));
     let mut msg = MSG::default();
     unsafe {
         loop {
+            if RULER_DONE.with(|d| d.get()) {
+                break;
+            }
             if PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT { break; }
                 let _ = TranslateMessage(&msg);
@@ -862,14 +1033,15 @@ pub fn run_ruler(
         let _ = ReleaseCapture();
     }
 
-    let out = RULER_STATE.with(|s| {
-        s.borrow_mut().take().map(|mut st| {
-            clear_guides(&mut st);
-            for h in [hud_hwnd, pulse_hwnd, box_hwnd, xtag_hwnd, ytag_hwnd, hline_l_hwnd, hline_r_hwnd, vline_t_hwnd, vline_b_hwnd, bg_hwnd] {
-                unsafe { let _ = ShowWindow(h, SW_HIDE); let _ = DestroyWindow(h); }
-            }
-            if st.cancelled { (None, None) } else { (st.finish_pt, st.result) }
-        })
+    probe_stop.store(true, Ordering::Relaxed);
+    let taken = RULER_STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut g| g.take()));
+    let out = taken.map(|mut st| {
+        st.probe_stop.store(true, Ordering::Relaxed);
+        clear_guides(&mut st);
+        for h in [hud_hwnd, pulse_hwnd, box_hwnd, xtag_hwnd, ytag_hwnd, hline_l_hwnd, hline_r_hwnd, vline_t_hwnd, vline_b_hwnd, bg_hwnd] {
+            unsafe { let _ = ShowWindow(h, SW_HIDE); let _ = DestroyWindow(h); }
+        }
+        if st.cancelled { (None, None) } else { (st.finish_pt, st.result) }
     });
 
     if let Some((Some(fp), Some(res))) = out {

@@ -471,10 +471,21 @@ fn do_zoom(preview: bool) {
         let st = g.as_mut()?;
         if st.overlay_busy { return None; }
         st.overlay_busy = true;
-        Some((if preview { None } else { st.hk_zoom_parsed }, st.config.clamped_hyperzoom(), st.config.hyperzoom_grid, st.palette.clone()))
+        let trigger = if preview {
+            hyperzoom::ZoomTrigger::Preview
+        } else if let Some(hk) = st.hk_zoom_parsed {
+            if st.config.is_zoom_toggle() {
+                hyperzoom::ZoomTrigger::Toggle(hk)
+            } else {
+                hyperzoom::ZoomTrigger::Hold(hk)
+            }
+        } else {
+            hyperzoom::ZoomTrigger::Preview
+        };
+        Some((trigger, st.config.clamped_hyperzoom(), st.config.hyperzoom_grid, st.palette.clone()))
     });
-    let Some((hk, scale, grid, pal)) = args else { return; };
-    let new_scale = hyperzoom::run_fullscreen_zoom(hk, scale, grid, &pal);
+    let Some((trigger, scale, grid, pal)) = args else { return; };
+    let new_scale = hyperzoom::run_fullscreen_zoom(trigger, scale, grid, &pal);
     APP.with(|a| {
         if let Ok(mut g) = a.try_borrow_mut() && let Some(st) = g.as_mut() {
             st.overlay_busy = false;
@@ -737,4 +748,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
             DispatchMessageW(&msg);
         }
     }
+    // Always tear down TLS state before process exit so LookWatcher::drop never runs during TLS cleanup.
+    hold_hint::win::GUIDE.with(|g| { let _ = g.try_borrow_mut().map(|mut b| b.take()); });
+    APP.with(|a| { let _ = a.try_borrow_mut().map(|mut b| b.take()); });
 }

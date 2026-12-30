@@ -231,7 +231,7 @@ pub mod win {
         color: Rgb,
         align: Align,
     ) {
-        if w <= 0 || h <= 0 || text.is_empty() {
+        if hdc.0.is_null() || font.0.is_null() || w <= 0 || h <= 0 || text.is_empty() {
             return;
         }
         let mut wide: Vec<u16> = text.encode_utf16().collect();
@@ -256,7 +256,7 @@ pub mod win {
     }
 
     pub fn measure_text_w(hdc: HDC, font: HFONT, text: &str) -> i32 {
-        if text.is_empty() {
+        if hdc.0.is_null() || font.0.is_null() || text.is_empty() {
             return 0;
         }
         let mut wide: Vec<u16> = text.encode_utf16().collect();
