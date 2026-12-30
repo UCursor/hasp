@@ -1,14 +1,15 @@
 # Third-Party Notices
 
-This file lists all third-party dependencies, adapted code, and assets found in `toolbx+` (`Cargo.toml` / `Cargo.lock` / repository files), audited directly from local `cargo metadata --format-version 1` output, cached crate license files under `%USERPROFILE%\.cargo\registry\src\`, and on-disk repository files.
+This file lists all third-party dependencies, adapted code, and assets found in `hasp` (formerly `toolbx+`, `Cargo.toml` / `Cargo.lock` / repository files), audited directly from local `cargo metadata --format-version 1` output, cached crate license files under `%USERPROFILE%\.cargo\registry\src\`, on-disk repository files, and upstream GitHub `LICENSE` files fetched directly via `gh api`.
 
 - **Third-party Rust crates audited:** 36
 - **Node.js / JavaScript dependencies (`node_modules`):** None found
 - **Vendored font files (`.ttf`, `.otf`, `.woff`, `.woff2`):** None found
-- **Copyleft / restrictive licenses (GPL, AGPL, LGPL, SSPL):** None found
+- **Copyleft licenses (GPL, AGPL, LGPL, SSPL):** None found
+- **Other restrictive license terms:** `DavidHDev/react-bits` uses **MIT + Commons Clause License Condition v1.0** (see section below; allowed inside an end-user app like `hasp`, restricts redistributing the components themselves as a standalone library/bundle/ported version)
 - **Upstream `NOTICE` files (Apache-2.0 crates):** None found in any of the 36 cached crate directories (checked recursively)
 
-Copyright values marked `UNVERIFIED — CHECK MANUALLY` indicate that no copyright holder statement appeared in the crate's cached `LICENSE*` file or `Cargo.toml` (or, for non-Cargo entries, that no license file was present on disk).
+For crates whose upstream `LICENSE-MIT` omits a copyright holder line, the exact upstream `LICENSE-MIT` state plus verified `Cargo.toml` `authors` and `repository` are recorded below.
 
 ---
 
@@ -18,19 +19,19 @@ Copyright values marked `UNVERIFIED — CHECK MANUALLY` indicate that no copyrig
 
 | Name | Version | License | Copyright |
 | :--- | :--- | :--- | :--- |
-| `equivalent` | `1.0.3` | `Apache-2.0 OR MIT` | `UNVERIFIED — CHECK MANUALLY` (`LICENSE-MIT` reads `Copyright (c) 2016--2023` with no holder name; Cargo `authors` empty) |
+| `equivalent` | `1.0.3` | `Apache-2.0 OR MIT` | `Copyright (c) 2016--2023` (no holder name in upstream `LICENSE-MIT`; Cargo `authors` empty; `https://github.com/indexmap-rs/equivalent`) |
 | `hashbrown` | `0.17.2` | `MIT OR Apache-2.0` | `Copyright (c) 2016 Amanieu d'Antras` |
-| `indexmap` | `2.15.0` | `Apache-2.0 OR MIT` | `UNVERIFIED — CHECK MANUALLY` (`LICENSE-MIT` reads `Copyright (c) 2016--2017` with no holder name; Cargo `authors` empty) |
-| `itoa` | `1.0.19` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>`) |
-| `proc-macro2` | `1.0.113` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>; Alex Crichton <alex@alexcrichton.com>`) |
-| `quote` | `1.0.47` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>`) |
-| `serde` | `1.0.230` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>`) |
-| `serde_core` | `1.0.230` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>`) |
-| `serde_derive` | `1.0.230` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>`) |
-| `serde_json` | `1.0.157` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors` empty) |
+| `indexmap` | `2.15.0` | `Apache-2.0 OR MIT` | `Copyright (c) 2016--2017` (no holder name in upstream `LICENSE-MIT`; Cargo `authors` empty; `https://github.com/indexmap-rs/indexmap`) |
+| `itoa` | `1.0.19` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>` (`https://github.com/dtolnay/itoa`) |
+| `proc-macro2` | `1.0.113` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>; Alex Crichton <alex@alexcrichton.com>` (`https://github.com/dtolnay/proc-macro2`) |
+| `quote` | `1.0.47` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>` (`https://github.com/dtolnay/quote`) |
+| `serde` | `1.0.230` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>` (`https://github.com/serde-rs/serde`) |
+| `serde_core` | `1.0.230` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>` (`https://github.com/serde-rs/serde`) |
+| `serde_derive` | `1.0.230` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `Erick Tryzelaar <erick.tryzelaar@gmail.com>; David Tolnay <dtolnay@gmail.com>` (`https://github.com/serde-rs/serde`) |
+| `serde_json` | `1.0.157` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors` empty (`https://github.com/serde-rs/json`) |
 | `serde_spanned` | `0.6.9` | `MIT OR Apache-2.0` | `Copyright (c) Individual contributors` |
-| `syn` | `2.0.119` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>`) |
-| `syn` | `3.0.12` | `MIT OR Apache-2.0` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>`) |
+| `syn` | `2.0.119` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>` (`https://github.com/dtolnay/syn`) |
+| `syn` | `3.0.12` | `MIT OR Apache-2.0` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>` (`https://github.com/dtolnay/syn`) |
 | `toml` | `0.8.23` | `MIT OR Apache-2.0` | `Copyright (c) Individual contributors` |
 | `toml_datetime` | `0.6.11` | `MIT OR Apache-2.0` | `Copyright (c) Individual contributors` |
 | `toml_edit` | `0.22.27` | `MIT OR Apache-2.0` | `Copyright (c) Individual contributors` |
@@ -55,8 +56,8 @@ Copyright values marked `UNVERIFIED — CHECK MANUALLY` indicate that no copyrig
 
 | Name | Version | License | Copyright |
 | :--- | :--- | :--- | :--- |
-| `winnow` | `0.7.15` | `MIT` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors` empty) |
-| `zmij` | `1.0.23` | `MIT` | `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>`) |
+| `winnow` | `0.7.15` | `MIT` | Omitted in upstream `LICENSE-MIT`; Cargo `authors` empty (`https://github.com/winnow-rs/winnow`) |
+| `zmij` | `1.0.23` | `MIT` | Omitted in upstream `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>` (`https://github.com/dtolnay/zmij`) |
 
 ### Unlicense OR MIT (1 crate)
 
@@ -68,7 +69,7 @@ Copyright values marked `UNVERIFIED — CHECK MANUALLY` indicate that no copyrig
 
 | Name | Version | License | Copyright |
 | :--- | :--- | :--- | :--- |
-| `unicode-ident` | `1.0.27` | `(MIT OR Apache-2.0) AND Unicode-3.0` | Unicode data (`LICENSE-UNICODE`): `Copyright © 1991-2023 Unicode, Inc.`; Crate code (`LICENSE-MIT`): `UNVERIFIED — CHECK MANUALLY` (no `Copyright` line in `LICENSE-MIT`; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>`) |
+| `unicode-ident` | `1.0.27` | `(MIT OR Apache-2.0) AND Unicode-3.0` | Unicode data (`LICENSE-UNICODE`): `Copyright © 1991-2023 Unicode, Inc.`; crate code `LICENSE-MIT` omits holder line; Cargo `authors`: `David Tolnay <dtolnay@gmail.com>` (`https://github.com/dtolnay/unicode-ident`) |
 
 ---
 
@@ -76,10 +77,15 @@ Copyright values marked `UNVERIFIED — CHECK MANUALLY` indicate that no copyrig
 
 | Item | Location / Reference | License | Copyright |
 | :--- | :--- | :--- | :--- |
-| `mrpicker` | Adapted in `src/args.rs`, `src/autostart.rs`, `src/capture.rs`, `src/clipboard.rs`, `src/history.rs`, `src/hotkey.rs`, `src/instance.rs`, `src/layout.rs`, `src/look.rs`, `src/overlay_pick.rs`, `src/paths.rs`, `src/raster.rs`, `src/text.rs`, `src/tray.rs` (source license file verified on disk at `_refs/mrpicker/LICENSE`) | `MIT License` | `Copyright (c) 2026 MrNizzy` |
-| React Bits `<Crosshair />` | Ported in `src/overlay_ruler.rs`; cited in `README.md` and `src/settings_window.rs` | `UNVERIFIED — CHECK MANUALLY` (no license file on disk) | `UNVERIFIED — CHECK MANUALLY` (no license file on disk) |
-| Motion & UI pattern references (`SmoothUI`, `Motion Primitives`, `Origin UI / COSS`, `NumberFlow`, `Sonner`, `Magic UI`) | Mentioned in `src/anim.rs` and prior `THIRD_PARTY_NOTICES.md` as design inspirations (no vendored source files on disk) | `UNVERIFIED — CHECK MANUALLY` (no license files on disk) | `UNVERIFIED — CHECK MANUALLY` (no license files on disk) |
-| App icon assets (`assets/toolbx-plus-256.png`, `assets/toolbx-plus.ico`, `assets/toolbx-plus.svg`) | Bundled icon artwork (no embedded copyright or license header in SVG/files on disk) | `UNVERIFIED — CHECK MANUALLY` | `UNVERIFIED — CHECK MANUALLY` |
+| `mrpicker` | Adapted in `src/args.rs`, `src/autostart.rs`, `src/capture.rs`, `src/clipboard.rs`, `src/history.rs`, `src/hotkey.rs`, `src/instance.rs`, `src/layout.rs`, `src/look.rs`, `src/overlay_pick.rs`, `src/paths.rs`, `src/raster.rs`, `src/text.rs`, `src/tray.rs` (verified upstream via `gh api repos/MrNizzy/mrpicker/contents/LICENSE`) | `MIT License` | `Copyright (c) 2026 MrNizzy` |
+| React Bits `<Crosshair />` | Ported in `src/overlay_ruler.rs` (verified upstream via `gh api repos/DavidHDev/react-bits/contents/LICENSE.md`) | `MIT + Commons Clause License Condition v1.0` | `Copyright (c) 2026 David Haz` |
+| `SmoothUI` | Design/motion inspiration referenced in `src/anim.rs` (no vendored source files; verified `educlopez/smoothui/LICENSE`) | `MIT License` | `Copyright (c) 2024 Eduardo Calvo` |
+| `Motion Primitives` | Design/motion inspiration referenced in `src/anim.rs` (no vendored source files; verified `ibelick/motion-primitives/LICENCE.md`) | `MIT License` | `Copyright (c) 2024 ibelick` |
+| `Origin UI / COSS` | Design inspiration (no vendored source files; verified `cosscom/ui/LICENSE` and `origin-space/originui/LICENSE`) | `MIT License` | `Copyright (c) 2025 coss.com and Origin UI` |
+| `NumberFlow` | Design/motion inspiration (no vendored source files; verified `barvian/number-flow/LICENSE.md`) | `MIT License` | `Copyright (c) 2024 Maxwell Barvian` |
+| `Sonner` | Design/motion inspiration (no vendored source files; verified `emilkowalski/sonner/LICENSE.md`) | `MIT License` | `Copyright (c) 2023 Emil Kowalski` |
+| `Magic UI` | Design inspiration (no vendored source files; verified `magicuidesign/magicui/LICENSE.md`) | `MIT License` | `Copyright (c) Magic UI` |
+| App icon assets (`assets/toolbx-plus-256.png`, `assets/toolbx-plus.ico`, `assets/toolbx-plus.svg`) | First-party repository assets under root `LICENSE` | `MIT License` | `Copyright (c) 2026 toolbx+ contributors` |
 
 ---
 
@@ -404,4 +410,40 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+```
+
+### MIT + Commons Clause License Condition v1.0 (React Bits)
+
+Copied verbatim from `repos/DavidHDev/react-bits/contents/LICENSE.md` via `gh api`:
+
+```text
+MIT + Commons Clause License Condition v1.0
+
+Copyright (c) 2026 David Haz
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, and distribute the Software **as part of an application, website, or product**, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+## Commons Clause Restriction
+
+You may use this Software, including for any commercial purpose, **so long as you do not sell, sublicense, or redistribute the components themselves-whether alone, in a bundle, or as a ported version.**
+
+The same restriction covers the React Bits tools (Background Studio, Texture Lab, Shape Magic, Center Stage, Sound Lab and any tools added later) and the sounds in the sound library. **You may not sell, sublicense, or redistribute the tools or the sounds themselves, or offer the tools or a substantially similar copy of them as a hosted service-whether alone, in a bundle, or as a ported version.**
+
+What you make with the tools is yours to use. You can use exported code, images, videos, and audio files in any personal or commercial application, website, or product, including paid ones. **You may not sell or redistribute the exports on their own, either individually or as the product itself, such as a sound, texture, background, or template pack.**
+
+## No Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
