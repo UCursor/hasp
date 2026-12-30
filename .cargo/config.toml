@@ -1,0 +1,3 @@
+# Use rust-lld shipped with the Rust GNU toolchain so builds link without MSVC/gcc.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
