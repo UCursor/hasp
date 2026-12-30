@@ -5,8 +5,8 @@
 <h1 align="center">hasp</h1>
 
 <p align="center">
-  Fast, offline everyday utility tools for designers, built for <a href="https://github.com/gelenmedya/rustyfiles">rustyfiles</a>.<br />
-  Pick colors, measure UI spacing, zoom in on details, pin elements with notes, view shortcuts, and launch apps.
+  Fast, offline everyday utility tools for designers and AI workflows, built for <a href="https://github.com/gelenmedya/rustyfiles">rustyfiles</a>.<br />
+  Pick colors, measure UI spacing, zoom in on details, pin elements for AI agents, view shortcuts, and launch apps.
 </p>
 
 <p align="center">
