@@ -582,8 +582,8 @@ pub mod ui {
         st.canvas.fill_rect_alpha(SB_W, 0, 1, h, p.divider, 0.75);
         st.canvas.stroke_squircle(0, 0, w, h, 10.0, 1.0, p.border, 0.85);
 
-        // Sidebar brand title & Tools-FIRST groups!
-        push_t(&mut texts, 20, 18, SB_W - 36, 30, "hasp".into(), p.text, Align::Left, 0);
+        // Sidebar brand icon + title & Tools-FIRST groups!
+        push_t(&mut texts, 48, 18, SB_W - 64, 30, "hasp".into(), p.text, Align::Left, 0);
         push_t(&mut texts, 20, 68, SB_W - 36, 18, "Tools".into(), p.text_tertiary, Align::Left, 3);
         push_t(&mut texts, 20, 90 + 36 * 6 + 10, SB_W - 36, 18, "Settings".into(), p.text_tertiary, Align::Left, 3);
 
@@ -1044,6 +1044,21 @@ pub mod ui {
         st.dib.copy_from_slice(st.canvas.pixels());
         for (ix, iy, path) in icon_draws {
             let _ = st.icons.draw(st.dib.hdc, &path, ix, iy, 20);
+        }
+        if let Some(app_ico) = crate::appicon::create_icon(22) {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DrawIconEx(
+                    st.dib.hdc,
+                    18,
+                    22,
+                    app_ico.handle(),
+                    22,
+                    22,
+                    0,
+                    windows::Win32::Graphics::Gdi::HBRUSH::default(),
+                    windows::Win32::UI::WindowsAndMessaging::DI_NORMAL,
+                );
+            }
         }
 
         if uses_glass {
