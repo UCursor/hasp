@@ -1,0 +1,26 @@
+{
+  "version": "0.7.1",
+  "description": "Fast, offline utility suite for designers and AI workflows",
+  "homepage": "https://github.com/UCursor/hasp",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/UCursor/hasp/releases/download/v0.7.1/hasp-windows-x86_64.zip",
+      "hash": "<SHA256>"
+    }
+  },
+  "bin": "hasp.exe",
+  "checkver": {
+    "github": "https://github.com/UCursor/hasp"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/UCursor/hasp/releases/download/v$version/hasp-windows-x86_64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}

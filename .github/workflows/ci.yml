@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, hasp-gemini]
+    branches: [main, hasp-gemini, hasp-xplat]
   pull_request:
   workflow_dispatch:
 

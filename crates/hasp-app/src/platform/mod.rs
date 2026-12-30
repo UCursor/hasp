@@ -7,9 +7,13 @@ pub mod windows;
 pub mod macos;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+pub mod linux_tools;
+#[cfg(target_os = "linux")]
+pub mod linux_x11;
 
 // Pure formatters/parsers for macOS and Linux are compiled under cfg(test)
-// on Windows too so CI/dev machines can verify their logic directly.
+// on other platforms too so CI/dev machines can verify their logic directly.
 #[cfg(all(test, not(target_os = "macos")))]
 pub mod macos;
 #[cfg(all(test, not(target_os = "linux")))]

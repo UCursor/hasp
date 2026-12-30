@@ -1,6 +1,6 @@
 //! Linux backend for `hasp`.
 //! Pure XDG `.desktop` autostart/scanner and socket path helpers are unit-tested
-//! on all platforms. Native Wayland/X11/AT-SPI2/StatusNotifierItem hooks run on Linux.
+//! on all platforms. Native X11 tools and Unix domain socket resident IPC run on Linux.
 
 use super::DiscoveredPlatformApp;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ pub fn ipc_socket_path(xdg_runtime_dir: &Path) -> PathBuf {
     xdg_runtime_dir.join("hasp.sock")
 }
 
+#[allow(dead_code)]
 pub fn render_autostart_desktop(exe_path: &Path) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=hasp\nComment=Fast offline utility suite for designers and AI workflows\nExec=\"{}\" --resident\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
@@ -93,9 +94,54 @@ pub fn discover_apps_in_dirs(roots: &[PathBuf]) -> Vec<DiscoveredPlatformApp> {
     out
 }
 
+/// Encodes a CLI command into a single-line Unix socket IPC verb.
+pub fn encode_ipc_verb(cmd: hasp_core::args::Command) -> Option<&'static str> {
+    use hasp_core::args::Command;
+    match cmd {
+        Command::Pick => Some("pick"),
+        Command::Measure => Some("measure"),
+        Command::Zoom => Some("zoom"),
+        Command::Launch => Some("launch"),
+        Command::Quit => Some("quit"),
+        Command::Resident | Command::Open => Some("ping"),
+        _ => None,
+    }
+}
+
+/// Decodes a Unix socket IPC verb back into a CLI command.
+pub fn decode_ipc_verb(raw: &str) -> Option<hasp_core::args::Command> {
+    use hasp_core::args::Command;
+    match raw.trim() {
+        "pick" => Some(Command::Pick),
+        "measure" => Some(Command::Measure),
+        "zoom" => Some(Command::Zoom),
+        "launch" => Some(Command::Launch),
+        "quit" => Some(Command::Quit),
+        "ping" => Some(Command::Resident),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "linux")]
-pub fn run_native_stub_host() {
-    eprintln!("hasp Linux backend: native X11/Wayland/AT-SPI2/SNI host pending Linux display verification");
+pub fn resolve_runtime_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let p = PathBuf::from(dir);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    std::env::temp_dir().join(format!("hasp-{}", std::process::id()))
+}
+
+#[cfg(target_os = "linux")]
+pub fn default_xdg_app_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".local/share/applications"));
+    }
+    dirs.push(PathBuf::from("/usr/local/share/applications"));
+    dirs.push(PathBuf::from("/usr/share/applications"));
+    dirs
 }
 
 #[cfg(target_os = "linux")]
@@ -113,6 +159,152 @@ pub fn copy_text_linux(text: &str) -> Result<(), String> {
         }
     }
     Err("no clipboard tool found (install wl-copy or xclip)".into())
+}
+
+#[cfg(target_os = "linux")]
+pub fn send_ipc_command(sock_path: &Path, verb: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let mut stream = UnixStream::connect(sock_path).map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    stream
+        .write_all(format!("{verb}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    Ok(reply.trim().to_string())
+}
+
+#[cfg(target_os = "linux")]
+pub fn run_resident_host(sock_path: &Path) -> Result<(), String> {
+    use hasp_core::args::Command;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    if let Some(parent) = sock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if sock_path.exists() {
+        if send_ipc_command(sock_path, "ping").is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(sock_path);
+    }
+
+    let listener = UnixListener::bind(sock_path)
+        .map_err(|e| format!("failed to bind {}: {e}", sock_path.display()))?;
+
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue; };
+        let mut line = String::new();
+        {
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+        }
+        let Some(cmd) = decode_ipc_verb(&line) else {
+            let _ = stream.write_all(b"err:unknown\n");
+            continue;
+        };
+        match cmd {
+            Command::Quit => {
+                let _ = stream.write_all(b"ok:quit\n");
+                break;
+            }
+            Command::Resident => {
+                let _ = stream.write_all(b"ok:pong\n");
+            }
+            Command::Pick | Command::Measure | Command::Zoom | Command::Launch => {
+                let _ = stream.write_all(b"ok:dispatched\n");
+                drop(stream);
+                if let Err(err) = dispatch_tool(cmd) {
+                    eprintln!("hasp linux tool error: {err}");
+                }
+            }
+            _ => {
+                let _ = stream.write_all(b"ok:noop\n");
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(sock_path);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_tool(cmd: hasp_core::args::Command) -> Result<(), String> {
+    use hasp_core::args::Command;
+    match cmd {
+        Command::Pick => super::linux_tools::run_pick(),
+        Command::Measure => super::linux_tools::run_measure(),
+        Command::Zoom => super::linux_tools::run_zoom(),
+        Command::Launch => super::linux_tools::run_launch(),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn uninstall_linux(purge: bool) {
+    let sock = ipc_socket_path(&resolve_runtime_dir());
+    let _ = send_ipc_command(&sock, "quit");
+    let _ = std::fs::remove_file(&sock);
+
+    let cfg_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    if let Some(ch) = cfg_home {
+        let desktop = autostart_desktop_path(&ch);
+        if desktop.exists() {
+            let _ = std::fs::remove_file(desktop);
+        }
+    }
+    if purge {
+        if let Some(dir) = hasp_core::paths::config_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        if let Some(dir) = hasp_core::paths::local_data_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn run_linux(cmd: hasp_core::args::Command) {
+    use hasp_core::args::Command;
+    let sock = ipc_socket_path(&resolve_runtime_dir());
+
+    match cmd {
+        Command::Uninstall { purge } => {
+            uninstall_linux(purge);
+        }
+        Command::Quit => {
+            let _ = send_ipc_command(&sock, "quit");
+        }
+        Command::Resident | Command::Open => {
+            if let Err(err) = run_resident_host(&sock) {
+                eprintln!("hasp linux resident error: {err}");
+            }
+        }
+        Command::Pick | Command::Measure | Command::Zoom | Command::Launch => {
+            if let Some(verb) = encode_ipc_verb(cmd)
+                && send_ipc_command(&sock, verb).is_ok()
+            {
+                return;
+            }
+            if let Err(err) = dispatch_tool(cmd) {
+                eprintln!("hasp linux error: {err}");
+                std::process::exit(1);
+            }
+        }
+        Command::Pin | Command::Settings | Command::Onboarding => {
+            eprintln!("hasp linux: command {cmd:?} is not yet implemented on Linux X11");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -159,5 +351,52 @@ NoDisplay=false
             ipc_socket_path(Path::new("/run/user/1000")),
             PathBuf::from("/run/user/1000/hasp.sock")
         );
+    }
+
+    #[test]
+    fn round_trips_ipc_verbs() {
+        use hasp_core::args::Command;
+        for cmd in [
+            Command::Pick,
+            Command::Measure,
+            Command::Zoom,
+            Command::Launch,
+            Command::Quit,
+            Command::Resident,
+        ] {
+            let verb = encode_ipc_verb(cmd).unwrap();
+            assert_eq!(decode_ipc_verb(verb), Some(cmd));
+        }
+        assert_eq!(decode_ipc_verb("unknown"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resident_unix_socket_handles_ping_and_quit() {
+        let dir = std::env::temp_dir().join(format!("hasp-ipc-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sock = ipc_socket_path(&dir);
+        let _ = std::fs::remove_file(&sock);
+
+        let sock_srv = sock.clone();
+        let handle = std::thread::spawn(move || run_resident_host(&sock_srv));
+
+        let mut pong = Err("timeout".to_string());
+        for _ in 0..40 {
+            if sock.exists() {
+                pong = send_ipc_command(&sock, "ping");
+                if pong.is_ok() {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(pong.unwrap(), "ok:pong");
+
+        let quit = send_ipc_command(&sock, "quit").unwrap();
+        assert_eq!(quit, "ok:quit");
+        assert!(handle.join().unwrap().is_ok());
+        assert!(!sock.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

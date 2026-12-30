@@ -115,13 +115,13 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = (parsed.command, parsed.theme, parsed.tab);
-        platform::macos::run_native_stub_host();
+        let _ = (parsed.theme, parsed.tab);
+        platform::macos::run_macos(parsed.command);
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = (parsed.command, parsed.theme, parsed.tab);
-        platform::linux::run_native_stub_host();
+        let _ = (parsed.theme, parsed.tab);
+        platform::linux::run_linux(parsed.command);
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
@@ -154,6 +154,17 @@ fn run_uninstall(purge: bool) {
 
 #[cfg(not(windows))]
 fn run_uninstall(purge: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        platform::linux::uninstall_linux(purge);
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        platform::macos::uninstall_macos(purge);
+        return;
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     if purge {
         if let Some(dir) = paths::config_dir() { let _ = std::fs::remove_dir_all(dir); }
         if let Some(dir) = paths::local_data_dir() { let _ = std::fs::remove_dir_all(dir); }
