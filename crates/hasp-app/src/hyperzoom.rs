@@ -153,7 +153,10 @@ pub fn run_fullscreen_zoom(
         last_drawn_nearest: bool,
         show_grid: bool,
         hold_vk: Option<u32>,
+        toggle_hk: Option<Hotkey>,
         toggle_label: Option<String>,
+        toggle_armed: bool,
+        prev_toggle_down: bool,
         opened_at: std::time::Instant,
         grace_frames: u8,
         closing: bool,
@@ -177,6 +180,25 @@ pub fn run_fullscreen_zoom(
         unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
     }
 
+    fn combo_down(hk: Hotkey) -> bool {
+        use crate::hotkey::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
+        if !key_down(hk.vk) {
+            return false;
+        }
+        let need_ctrl = hk.modifiers & MOD_CONTROL != 0;
+        let need_alt = hk.modifiers & MOD_ALT != 0;
+        let need_shift = hk.modifiers & MOD_SHIFT != 0;
+        let need_win = hk.modifiers & MOD_WIN != 0;
+        let has_ctrl = key_down(0x11) || key_down(0xA2) || key_down(0xA3);
+        let has_alt = key_down(0x12) || key_down(0xA4) || key_down(0xA5);
+        let has_shift = key_down(0x10) || key_down(0xA0) || key_down(0xA1);
+        let has_win = key_down(0x5B) || key_down(0x5C);
+        (!need_ctrl || has_ctrl)
+            && (!need_alt || has_alt)
+            && (!need_shift || has_shift)
+            && (!need_win || has_win)
+    }
+
     fn render_frame(st: &mut State) {
         let now = std::time::Instant::now();
         let dt = (now - st.last_tick).as_secs_f32().clamp(0.001, 0.05);
@@ -194,6 +216,18 @@ pub fn run_fullscreen_zoom(
                     st.closing = true;
                     st.target_scale = 1.0;
                 }
+            }
+            if let Some(hk) = st.toggle_hk {
+                let down = combo_down(hk);
+                if !st.toggle_armed {
+                    if !down {
+                        st.toggle_armed = true;
+                    }
+                } else if down && !st.prev_toggle_down && st.opened_at.elapsed() > std::time::Duration::from_millis(80) {
+                    st.closing = true;
+                    st.target_scale = 1.0;
+                }
+                st.prev_toggle_down = down;
             }
             let plus = key_down(0xBB) || key_down(0x6B) || key_down(VK_UP.0 as u32);
             if plus && !st.prev_plus {
@@ -358,11 +392,12 @@ pub fn run_fullscreen_zoom(
     };
 
     let init_s = initial_scale.clamp(2, 12) as f32;
-    let (hold_vk, toggle_label) = match trigger {
-        ZoomTrigger::Preview => (None, None),
-        ZoomTrigger::Hold(hk) => (Some(hk.vk), None),
-        ZoomTrigger::Toggle(hk) => (None, Some(hk.format())),
+    let (hold_vk, toggle_hk, toggle_label) = match trigger {
+        ZoomTrigger::Preview => (None, None, None),
+        ZoomTrigger::Hold(hk) => (Some(hk.vk), None, None),
+        ZoomTrigger::Toggle(hk) => (None, Some(hk), Some(hk.format())),
     };
+    let toggle_down_now = toggle_hk.map(combo_down).unwrap_or(false);
     let st = State {
         hwnd,
         hud_hwnd,
@@ -380,7 +415,10 @@ pub fn run_fullscreen_zoom(
         last_drawn_nearest: false,
         show_grid: show_grid_init,
         hold_vk,
+        toggle_hk,
         toggle_label,
+        toggle_armed: !toggle_down_now,
+        prev_toggle_down: toggle_down_now,
         opened_at: std::time::Instant::now(),
         grace_frames: 10,
         closing: false,
@@ -423,12 +461,16 @@ pub fn run_fullscreen_zoom(
                             && let Some(st) = g.as_mut()
                             && !st.closing
                             && st.hold_vk.is_none()
-                            && st.opened_at.elapsed() > std::time::Duration::from_millis(180)
+                            && st.toggle_armed
+                            && st.opened_at.elapsed() > std::time::Duration::from_millis(120)
                         {
                             st.closing = true;
                             st.target_scale = 1.0;
                         }
                     });
+                    continue;
+                }
+                if msg.message == crate::instance::WM_APP_DO_ZOOM {
                     continue;
                 }
                 let _ = TranslateMessage(&msg);

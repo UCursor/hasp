@@ -55,6 +55,56 @@ pub fn render_icon_bgra(size: i32) -> Vec<u8> {
 }
 
 #[cfg(windows)]
+const EMBEDDED_ICO: &[u8] = include_bytes!("../../../assets/toolbx-plus.ico");
+
+#[cfg(windows)]
+fn load_embedded_ico(size: i32) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, LR_DEFAULTCOLOR};
+    if EMBEDDED_ICO.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([EMBEDDED_ICO[4], EMBEDDED_ICO[5]]) as usize;
+    let target = size.clamp(16, 256);
+    let mut best: Option<(i32, i32, usize, usize)> = None;
+    for i in 0..count {
+        let base = 6 + i * 16;
+        if base + 16 > EMBEDDED_ICO.len() {
+            break;
+        }
+        let w = match EMBEDDED_ICO[base] {
+            0 => 256,
+            v => v as i32,
+        };
+        let sz = u32::from_le_bytes(EMBEDDED_ICO[base + 8..base + 12].try_into().ok()?) as usize;
+        let off = u32::from_le_bytes(EMBEDDED_ICO[base + 12..base + 16].try_into().ok()?) as usize;
+        if off.checked_add(sz).is_none_or(|end| end > EMBEDDED_ICO.len()) {
+            continue;
+        }
+        let diff = (w - target).abs();
+        let prefer = match best {
+            None => true,
+            Some((bd, bw, _, _)) => diff < bd || (diff == bd && w > bw),
+        };
+        if prefer {
+            best = Some((diff, w, off, sz));
+        }
+    }
+    let (_, _, off, sz) = best?;
+    unsafe {
+        CreateIconFromResourceEx(
+            &EMBEDDED_ICO[off..off + sz],
+            true,
+            0x0003_0000,
+            target,
+            target,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
+        .filter(|h| !h.0.is_null())
+    }
+}
+
+#[cfg(windows)]
 pub fn create_icon(size: i32) -> Option<AppIcon> {
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPV5HEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
@@ -66,19 +116,26 @@ pub fn create_icon(size: i32) -> Option<AppIcon> {
     };
     use windows::core::PCWSTR;
 
-    // Prefer the real bundled toolbx-plus.ico (user's frosted blue toolbox icon!).
+    // 1. Prefer an adjacent toolbx-plus.ico / hasp.ico override if present.
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let ico = dir.join("toolbx-plus.ico");
-        if ico.is_file() {
-            let wide: Vec<u16> = ico.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
-            if let Ok(h) = unsafe { LoadImageW(None, PCWSTR(wide.as_ptr()), IMAGE_ICON, size, size, LR_LOADFROMFILE) }
-                && !h.0.is_null()
-            {
-                return Some(AppIcon { handle: HICON(h.0) });
+        for name in ["hasp.ico", "toolbx-plus.ico"] {
+            let ico = dir.join(name);
+            if ico.is_file() {
+                let wide: Vec<u16> = ico.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+                if let Ok(h) = unsafe { LoadImageW(None, PCWSTR(wide.as_ptr()), IMAGE_ICON, size, size, LR_LOADFROMFILE) }
+                    && !h.0.is_null()
+                {
+                    return Some(AppIcon { handle: HICON(h.0) });
+                }
             }
         }
+    }
+
+    // 2. Always fall back to the real embedded hasp frosted toolbox ICO (works in bare hasp.exe too!).
+    if let Some(handle) = load_embedded_ico(size) {
+        return Some(AppIcon { handle });
     }
 
     let bgra = render_icon_bgra(size);

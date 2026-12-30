@@ -533,7 +533,13 @@ fn do_zoom(preview: bool) {
         if st.overlay_busy { return None; }
         st.overlay_busy = true;
         let trigger = if preview {
-            hyperzoom::ZoomTrigger::Preview
+            if st.config.is_zoom_toggle()
+                && let Some(hk) = st.hk_zoom_parsed
+            {
+                hyperzoom::ZoomTrigger::Toggle(hk)
+            } else {
+                hyperzoom::ZoomTrigger::Preview
+            }
         } else if let Some(hk) = st.hk_zoom_parsed {
             if st.config.is_zoom_toggle() {
                 hyperzoom::ZoomTrigger::Toggle(hk)
