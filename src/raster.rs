@@ -632,6 +632,69 @@ impl Canvas {
         }
     }
 
+    /// Draws a glossy frosted-glass squircle badge matching the `hasp` main logo style:
+    /// vertical color gradient, subtle diagonal sheen, glossy white rim highlight,
+    /// and a soft embossed translucent white tool glyph centered inside.
+    pub fn draw_hasp_badge(
+        &mut self,
+        x: i32,
+        y: i32,
+        size: i32,
+        kind: IconKind,
+        top_col: Rgb,
+        bot_col: Rgb,
+    ) {
+        if size <= 4 {
+            return;
+        }
+        let w = size as f32;
+        let h = size as f32;
+        let r = (w * 0.27).max(2.5);
+        let cx = x as f32 + w * 0.5;
+        let cy = y as f32 + h * 0.5;
+        let hw = w * 0.5;
+        let hh = h * 0.5;
+
+        let min_x = (x - 1).max(0);
+        let min_y = (y - 1).max(0);
+        let max_x = (x + size + 1).min(self.width);
+        let max_y = (y + size + 1).min(self.height);
+
+        for py in min_y..max_y {
+            let fy = py as f32 + 0.5;
+            let ty = ((fy - y as f32) / h).clamp(0.0, 1.0);
+            let row_base = Rgb::new(
+                (top_col.r as f32 + (bot_col.r as f32 - top_col.r as f32) * ty).round() as u8,
+                (top_col.g as f32 + (bot_col.g as f32 - top_col.g as f32) * ty).round() as u8,
+                (top_col.b as f32 + (bot_col.b as f32 - top_col.b as f32) * ty).round() as u8,
+            );
+            for px in min_x..max_x {
+                let fx = px as f32 + 0.5;
+                let tx = ((fx - x as f32) / w).clamp(0.0, 1.0);
+                let d = squircle_sdf(fx, fy, cx, cy, hw, hh, r);
+                let fill_a = cov(d);
+                if fill_a > 0.001 {
+                    // Subtle glossy sheen toward top-left (matches `hasp` SVG feel).
+                    let sheen = ((1.0 - (tx * 0.55 + ty * 0.85)).max(0.0)).powf(1.8) * 0.16;
+                    let col = crate::color_core::blend_over_rgb(row_base, Rgb::WHITE, sheen);
+                    self.blend_px(px, py, col, fill_a);
+
+                    // Diagonal glossy rim highlight along the inner 1px edge.
+                    let rim = cov((d + 0.55).abs() - 0.55);
+                    if rim > 0.001 {
+                        let rim_diag = (1.0 - (tx * 0.55 + ty * 0.55)).clamp(0.12, 1.0);
+                        self.blend_px(px, py, Rgb::WHITE, rim * fill_a * 0.55 * rim_diag);
+                    }
+                }
+            }
+        }
+
+        // Embossed frosted-white glyph inside (tiny soft shadow for depth).
+        let glyph_sz = (w * 0.56).max(9.0);
+        self.draw_icon(kind, cx + 0.45, cy + 0.65, glyph_sz, Rgb::BLACK, 0.14);
+        self.draw_icon(kind, cx, cy, glyph_sz, Rgb::WHITE, 0.92);
+    }
+
     /// Razor-sharp geometric icons with balanced stroke weight and clean premultiplied AA.
     pub fn draw_icon(&mut self, kind: IconKind, cx: f32, cy: f32, size: f32, color: Rgb, alpha: f32) {
         let s = size * 0.5;

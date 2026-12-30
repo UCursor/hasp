@@ -463,20 +463,18 @@ pub mod ui {
                 let tw = (cw - gap * 4) / 5;
                 let th = 108;
                 let examples = [
-                    (IconKind::Picker, "Color Picker", "Hex, RGB, HSL", Rgb::new(72, 168, 255)),
-                    (IconKind::Ruler, "Ruler", "Size & spacing", Rgb::new(52, 211, 153)),
-                    (IconKind::Zoom, "Screen Zoom", "Smooth zoom", Rgb::new(167, 139, 250)),
-                    (IconKind::Pin, "Element Pin", "Notes & uimap", Rgb::new(251, 191, 36)),
-                    (IconKind::Launcher, "Launcher", "Installed apps", Rgb::new(251, 113, 133)),
+                    (IconKind::Picker, "Color Picker", "Hex, RGB, HSL", Rgb::new(0, 200, 255), Rgb::new(102, 240, 255)),
+                    (IconKind::Ruler, "Ruler", "Size & spacing", Rgb::new(15, 209, 158), Rgb::new(91, 240, 200)),
+                    (IconKind::Zoom, "Screen Zoom", "Smooth zoom", Rgb::new(107, 123, 255), Rgb::new(166, 153, 255)),
+                    (IconKind::Pin, "Element Pin", "Notes & uimap", Rgb::new(255, 159, 46), Rgb::new(255, 209, 102)),
+                    (IconKind::Launcher, "Launcher", "Installed apps", Rgb::new(255, 92, 138), Rgb::new(255, 154, 184)),
                 ];
-                for (i, (ic, title, sub, tint)) in examples.iter().enumerate() {
+                for (i, (ic, title, sub, top_c, bot_c)) in examples.iter().enumerate() {
                     let ex = pad_x + i as i32 * (tw + gap);
-                    let card_tint = blend_over_rgb(p.card, *tint, if p.is_dark { 0.08 } else { 0.10 });
-                    let icon_bg = blend_over_rgb(p.card_alt, *tint, if p.is_dark { 0.22 } else { 0.18 });
-                    let border_tint = blend_over_rgb(p.border, *tint, 0.35);
+                    let card_tint = blend_over_rgb(p.card, *top_c, if p.is_dark { 0.08 } else { 0.10 });
+                    let border_tint = blend_over_rgb(p.border, *top_c, 0.35);
                     st.canvas.fill_squircle(ex, cy, tw, th, 11.0, card_tint, Some((border_tint, 1.0)));
-                    st.canvas.fill_squircle(ex + 12, cy + 14, 32, 32, 8.0, icon_bg, Some((border_tint, 0.9)));
-                    st.canvas.draw_icon(*ic, ex as f32 + 28.0, cy as f32 + 30.0, 15.0, *tint, 1.0);
+                    st.canvas.draw_hasp_badge(ex + 12, cy + 14, 34, *ic, *top_c, *bot_c);
                     push_t(texts, ex + 12, cy + 58, tw - 24, 20, (*title).into(), p.text, Align::Left, 2);
                     push_t(texts, ex + 12, cy + 79, tw - 24, 16, (*sub).into(), p.text_secondary, Align::Left, 3);
                 }
@@ -612,7 +610,19 @@ pub mod ui {
                 Tab::About => IconKind::Info,
             };
             let fg = if active { p.text } else { p.text_secondary };
-            st.canvas.draw_icon(ic, 28.0, y as f32 + 16.0, 14.0, fg, 1.0);
+            let badge_cols = match t {
+                Tab::Picker => Some((Rgb::new(0, 200, 255), Rgb::new(102, 240, 255))),
+                Tab::Ruler => Some((Rgb::new(15, 209, 158), Rgb::new(91, 240, 200))),
+                Tab::Zoom => Some((Rgb::new(107, 123, 255), Rgb::new(166, 153, 255))),
+                Tab::Pin => Some((Rgb::new(255, 159, 46), Rgb::new(255, 209, 102))),
+                Tab::Shortcuts => Some((Rgb::new(255, 92, 138), Rgb::new(255, 154, 184))),
+                _ => None,
+            };
+            if let Some((tc, bc)) = badge_cols {
+                st.canvas.draw_hasp_badge(19, y + 7, 18, ic, tc, bc);
+            } else {
+                st.canvas.draw_icon(ic, 28.0, y as f32 + 16.0, 14.0, fg, 1.0);
+            }
             push_t(texts, 46, y, SB_W - 60, 32, t.label().into(), fg, Align::Left, if active { 2 } else { 1 });
             st.hits.push(HitRect { x: 10, y, w: SB_W - 20, h: 32, id: HitId::Tab(t) });
         };
@@ -714,17 +724,16 @@ pub mod ui {
                 let bw3 = (cw - gap * 2) / 3;
                 let bh = 212;
                 let row1 = [
-                    (0, IconKind::Picker, "Color Picker", "Pick any color on screen", "and copy hex, RGB, or HSL.", &st.snap.config.hotkey_pick, st.snap.config.enable_pick_hotkey, "Pick Color", HitId::BtnPickNow),
-                    (1, IconKind::Ruler, "Ruler", "Measure distances or check", "the size of any control.", &st.snap.config.hotkey_ruler, st.snap.config.enable_ruler_hotkey, "Open Ruler", HitId::BtnRulerNow),
-                    (2, IconKind::Zoom, "Screen Zoom", "Smoothly zoom the whole", "screen to check fine details.", &st.snap.config.hotkey_zoom, st.snap.config.enable_zoom_hotkey, "Zoom Screen", HitId::BtnZoomPreview),
+                    (0, IconKind::Picker, "Color Picker", "Pick any color on screen", "and copy hex, RGB, or HSL.", &st.snap.config.hotkey_pick, st.snap.config.enable_pick_hotkey, "Pick Color", HitId::BtnPickNow, Rgb::new(0, 200, 255), Rgb::new(102, 240, 255)),
+                    (1, IconKind::Ruler, "Ruler", "Measure distances or check", "the size of any control.", &st.snap.config.hotkey_ruler, st.snap.config.enable_ruler_hotkey, "Open Ruler", HitId::BtnRulerNow, Rgb::new(15, 209, 158), Rgb::new(91, 240, 200)),
+                    (2, IconKind::Zoom, "Screen Zoom", "Smoothly zoom the whole", "screen to check fine details.", &st.snap.config.hotkey_zoom, st.snap.config.enable_zoom_hotkey, "Zoom Screen", HitId::BtnZoomPreview, Rgb::new(107, 123, 255), Rgb::new(166, 153, 255)),
                 ];
-                for (col, ic, title, desc1, desc2, hk, hk_on, btn_lbl, btn_id) in row1 {
+                for (col, ic, title, desc1, desc2, hk, hk_on, btn_lbl, btn_id, top_c, bot_c) in row1 {
                     let bx = cx + col * (bw3 + gap);
                     let by = cy;
                     st.canvas.fill_squircle(bx, by, bw3, bh, 12.0, card, Some((p.border, 1.0)));
                     if glass_fx { apply_glass_sheen(&mut st.canvas, bx, by, bw3, 36, p.is_dark, 0.25); }
-                    st.canvas.fill_squircle(bx + 18, by + 18, 38, 38, 10.0, card_in, Some((p.border, 1.0)));
-                    st.canvas.draw_icon(ic, bx as f32 + 37.0, by as f32 + 37.0, 17.0, p.accent, 1.0);
+                    st.canvas.draw_hasp_badge(bx + 18, by + 18, 38, ic, top_c, bot_c);
                     let badge = if hk_on { hk.as_str() } else { "Off" };
                     let badge_w = (badge.len() as i32 * 7 + 14).max(42);
                     st.canvas.fill_squircle(bx + bw3 - 18 - badge_w, by + 25, badge_w, 24, 6.0, card_in, Some((p.border, 1.0)));
@@ -739,15 +748,14 @@ pub mod ui {
                 let bw2 = (cw - gap) / 2;
                 let ry2 = cy + bh + gap;
                 let row2 = [
-                    (0, IconKind::Pin, "Element Pin", "Select buttons or areas on screen to copy", "structured notes, colors, and layout.", &st.snap.config.hotkey_pin, st.snap.config.enable_pin_hotkey, "Pick Elements", HitId::BtnPinNow),
-                    (1, IconKind::Launcher, "App Launcher", "Search and open your installed apps and", "folders with a single shortcut.", &st.snap.config.hotkey_launch, st.snap.config.enable_launch_hotkey, "Open Launcher", HitId::BtnLaunchPalette),
+                    (0, IconKind::Pin, "Element Pin", "Select buttons or areas on screen to copy", "structured notes, colors, and layout.", &st.snap.config.hotkey_pin, st.snap.config.enable_pin_hotkey, "Pick Elements", HitId::BtnPinNow, Rgb::new(255, 159, 46), Rgb::new(255, 209, 102)),
+                    (1, IconKind::Launcher, "App Launcher", "Search and open your installed apps and", "folders with a single shortcut.", &st.snap.config.hotkey_launch, st.snap.config.enable_launch_hotkey, "Open Launcher", HitId::BtnLaunchPalette, Rgb::new(255, 92, 138), Rgb::new(255, 154, 184)),
                 ];
-                for (col, ic, title, desc1, desc2, hk, hk_on, btn_lbl, btn_id) in row2 {
+                for (col, ic, title, desc1, desc2, hk, hk_on, btn_lbl, btn_id, top_c, bot_c) in row2 {
                     let bx = cx + col * (bw2 + gap);
                     st.canvas.fill_squircle(bx, ry2, bw2, bh, 12.0, card, Some((p.border, 1.0)));
                     if glass_fx { apply_glass_sheen(&mut st.canvas, bx, ry2, bw2, 36, p.is_dark, 0.25); }
-                    st.canvas.fill_squircle(bx + 18, ry2 + 18, 38, 38, 10.0, card_in, Some((p.border, 1.0)));
-                    st.canvas.draw_icon(ic, bx as f32 + 37.0, ry2 as f32 + 37.0, 17.0, p.accent, 1.0);
+                    st.canvas.draw_hasp_badge(bx + 18, ry2 + 18, 38, ic, top_c, bot_c);
                     let badge = if hk_on { hk.as_str() } else { "Off" };
                     let badge_w = (badge.len() as i32 * 7 + 14).max(42);
                     st.canvas.fill_squircle(bx + bw2 - 18 - badge_w, ry2 + 25, badge_w, 24, 6.0, card_in, Some((p.border, 1.0)));
