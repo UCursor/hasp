@@ -7,11 +7,13 @@ pub const DEFAULT_HOTKEY_PICK: &str = "Alt+Q";
 pub const DEFAULT_HOTKEY_RULER: &str = "Alt+W";
 pub const DEFAULT_HOTKEY_LAUNCH: &str = "Alt+D";
 pub const DEFAULT_HOTKEY_ZOOM: &str = "Alt+E";
+pub const DEFAULT_HOTKEY_PIN: &str = "Alt+X";
 
 pub const HOTKEY_ID_PICK: i32 = 1;
 pub const HOTKEY_ID_RULER: i32 = 2;
 pub const HOTKEY_ID_LAUNCH: i32 = 3;
 pub const HOTKEY_ID_ZOOM: i32 = 4;
+pub const HOTKEY_ID_PIN: i32 = 5;
 pub const HOTKEY_ID_APP_BASE: i32 = 100;
 
 pub const MOD_ALT: u32 = 0x0001;

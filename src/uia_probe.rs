@@ -28,6 +28,67 @@ pub struct ComponentBounds {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectNode {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub app_name: String,
+    pub control_type: String,
+    pub class_name: String,
+    pub automation_id: String,
+    pub name: String,
+}
+
+impl InspectNode {
+    pub fn stack_label(&self) -> String {
+        let ct = self.control_type.trim();
+        let cls = self.class_name.trim();
+        let aid = self.automation_id.trim();
+        let nm = self.name.trim();
+        let head = if !ct.is_empty() {
+            ct
+        } else if !cls.is_empty() {
+            cls
+        } else {
+            "Control"
+        };
+        if !aid.is_empty() {
+            format!("{head}#{aid}")
+        } else if !nm.is_empty() {
+            let short: String = nm.chars().take(24).collect();
+            format!("{head}(\"{short}\")")
+        } else if !cls.is_empty() && cls != head {
+            format!("{head}.{cls}")
+        } else {
+            head.to_string()
+        }
+    }
+
+    pub fn display_label(&self) -> String {
+        let ct = self.control_type.trim();
+        let nm = self.name.trim();
+        if !nm.is_empty() {
+            let short: String = nm.chars().take(28).collect();
+            let more = if nm.chars().count() > 28 { "…" } else { "" };
+            if !ct.is_empty() {
+                format!("{ct} · {short}{more}")
+            } else {
+                format!("{short}{more}")
+            }
+        } else if !self.automation_id.trim().is_empty() {
+            format!("#{}", self.automation_id.trim().chars().take(24).collect::<String>())
+        } else if !self.class_name.trim().is_empty() {
+            self.class_name.trim().chars().take(24).collect()
+        } else if !ct.is_empty() {
+            ct.to_string()
+        } else {
+            "Element".to_string()
+        }
+    }
+}
+
 /// Smallest edge (px) for a rect to count as a real component.
 /// Rejects absurdly tiny (< 8x8) hit targets / text fragments.
 const MIN_COMPONENT_EDGE: i32 = 8;
@@ -97,7 +158,9 @@ fn consider_candidate(
 }
 
 fn is_own_overlay_class(class: &str) -> bool {
-    class.starts_with("ToolbxPlusRuler") || class.starts_with("ToolbxPlusPulse")
+    class.starts_with("ToolbxPlusRuler")
+        || class.starts_with("ToolbxPlusPulse")
+        || class.starts_with("ToolbxPlusPin")
 }
 
 fn hwnd_is_skipped(hwnd_raw: isize, skip_hwnds: &[isize]) -> bool {
@@ -107,8 +170,8 @@ fn hwnd_is_skipped(hwnd_raw: isize, skip_hwnds: &[isize]) -> bool {
 #[cfg(windows)]
 pub mod win {
     use super::{
-        ComponentBounds, hwnd_is_skipped, is_own_overlay_class, is_usable_candidate,
-        rect_contains_point,
+        ComponentBounds, InspectNode, MIN_COMPONENT_EDGE, hwnd_is_skipped, is_own_overlay_class,
+        is_usable_candidate, rect_contains_point,
     };
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, RPC_E_CHANGED_MODE};
     use windows::Win32::Graphics::Dwm::{
@@ -224,6 +287,165 @@ pub mod win {
             // 3. No component found inside UIA tree, return None so the ruler's
             // contrast-edge detector can wrap visual UI elements instead of the whole screen.
             None
+        }
+
+        /// Returns the tightest hovered UIA node followed by up to 5 ancestors
+        /// (`[leaf, parent, grandparent, ...]`) for Element Pin tree walking.
+        pub fn probe_chain(
+            &mut self,
+            sx: i32,
+            sy: i32,
+            max_w: i32,
+            max_h: i32,
+            skip_hwnds: &[isize],
+        ) -> Vec<InspectNode> {
+            let Some(automation) = self.automation.as_ref() else {
+                return Vec::new();
+            };
+            let Some(walker) = self.walker.as_ref() else {
+                return Vec::new();
+            };
+
+            let target = find_topmost_window(sx, sy, skip_hwnds, self.own_pid);
+            let app_name = target
+                .map(|(h, _)| window_title_or_class(h))
+                .unwrap_or_default();
+
+            // Fast path: direct hit-test (ElementFromPoint) is usually ~2ms even in Electron/Chrome.
+            let direct_el = unsafe { automation.ElementFromPoint(POINT { x: sx, y: sy }) }
+                .ok()
+                .filter(|el| !self.element_is_own(el, skip_hwnds));
+            let direct_tight = direct_el.as_ref().and_then(|el| {
+                let r = unsafe { el.CurrentBoundingRectangle() }.ok()?;
+                let w = r.right.saturating_sub(r.left);
+                let h = r.bottom.saturating_sub(r.top);
+                if is_usable_candidate(w, h, max_w, max_h) {
+                    Some(el.clone())
+                } else {
+                    None
+                }
+            });
+
+            let best_el = direct_tight
+                .or_else(|| {
+                    target
+                        .and_then(|(hwnd, _)| unsafe { automation.ElementFromHandle(hwnd) }.ok())
+                        .and_then(|root| self.search_tightest_element(root, sx, sy, max_w, max_h))
+                })
+                .or(direct_el);
+
+            let Some(start_el) = best_el else {
+                return Vec::new();
+            };
+
+            let mut chain: Vec<InspectNode> = Vec::with_capacity(6);
+            let mut cur = Some(start_el);
+            for _ in 0..6 {
+                let Some(el) = cur.take() else { break; };
+                if let Some(node) = element_to_node(&el, &app_name) {
+                    let dup = chain.last().is_some_and(|prev| {
+                        prev.x == node.x
+                            && prev.y == node.y
+                            && prev.width == node.width
+                            && prev.height == node.height
+                            && prev.class_name == node.class_name
+                            && prev.automation_id == node.automation_id
+                            && prev.name == node.name
+                    });
+                    if !dup && node.width >= MIN_COMPONENT_EDGE && node.height >= MIN_COMPONENT_EDGE {
+                        chain.push(node);
+                    }
+                }
+                cur = unsafe { walker.GetParentElement(&el) }.ok();
+            }
+            chain
+        }
+
+        fn search_tightest_element(
+            &self,
+            root: IUIAutomationElement,
+            sx: i32,
+            sy: i32,
+            max_w: i32,
+            max_h: i32,
+        ) -> Option<IUIAutomationElement> {
+            let walker = self.walker.as_ref()?;
+            let mut best: Option<(i64, IUIAutomationElement)> = None;
+            let mut visited: usize = 0;
+            let mut stack: Vec<(IUIAutomationElement, u32, Option<RECT>)> = Vec::with_capacity(16);
+            stack.push((root, 0, None));
+
+            while let Some((el, depth, known_rect)) = stack.pop() {
+                if visited >= MAX_VISITED {
+                    break;
+                }
+                visited += 1;
+
+                let rect = match known_rect {
+                    Some(r) => Some(r),
+                    None => unsafe { el.CurrentBoundingRectangle() }.ok(),
+                };
+                let valid = rect.filter(|r| r.right > r.left && r.bottom > r.top);
+                let contains = valid.is_some_and(|r| {
+                    rect_contains_point(
+                        r.left,
+                        r.top,
+                        r.right.saturating_sub(r.left),
+                        r.bottom.saturating_sub(r.top),
+                        sx,
+                        sy,
+                    )
+                });
+
+                if contains {
+                    if let Some(r) = valid {
+                        let width = r.right.saturating_sub(r.left);
+                        let height = r.bottom.saturating_sub(r.top);
+                        if is_usable_candidate(width, height, max_w, max_h) {
+                            let area = super::rect_area(width, height);
+                            let improves = match &best {
+                                None => true,
+                                Some((cur_area, _)) => area < *cur_area,
+                            };
+                            if improves {
+                                best = Some((area, el.clone()));
+                            }
+                        }
+                    }
+                }
+
+                if depth >= MAX_DEPTH || !(depth == 0 || valid.is_none() || contains) {
+                    continue;
+                }
+                let mut cur = unsafe { walker.GetFirstChildElement(&el) }.ok();
+                while let Some(child) = cur.take() {
+                    if visited >= MAX_VISITED {
+                        break;
+                    }
+                    visited += 1;
+                    let raw_rect = unsafe { child.CurrentBoundingRectangle() }.ok();
+                    let child_rect =
+                        raw_rect.filter(|r| r.right > r.left && r.bottom > r.top);
+                    let push = match raw_rect {
+                        Some(r) if r.right > r.left && r.bottom > r.top => rect_contains_point(
+                            r.left,
+                            r.top,
+                            r.right.saturating_sub(r.left),
+                            r.bottom.saturating_sub(r.top),
+                            sx,
+                            sy,
+                        ),
+                        Some(_) => false,
+                        None => true,
+                    };
+                    let next = unsafe { walker.GetNextSiblingElement(&child) }.ok();
+                    if push {
+                        stack.push((child, depth + 1, child_rect));
+                    }
+                    cur = next;
+                }
+            }
+            best.map(|(_, el)| el)
         }
 
         /// Bounded DFS from `root`: deepest/tightest descendant whose rect
@@ -382,6 +604,30 @@ pub mod win {
         String::from_utf16_lossy(b.as_wide()).to_string()
     }
 
+    fn element_to_node(el: &IUIAutomationElement, app_name: &str) -> Option<super::InspectNode> {
+        let r = unsafe { el.CurrentBoundingRectangle() }.ok()?;
+        let width = r.right.saturating_sub(r.left);
+        let height = r.bottom.saturating_sub(r.top);
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let name = unsafe { el.CurrentName() }.map(|b| bstr_to_string(&b)).unwrap_or_default();
+        let class_name = unsafe { el.CurrentClassName() }.map(|b| bstr_to_string(&b)).unwrap_or_default();
+        let automation_id = unsafe { el.CurrentAutomationId() }.map(|b| bstr_to_string(&b)).unwrap_or_default();
+        let control_type = unsafe { el.CurrentLocalizedControlType() }.map(|b| bstr_to_string(&b)).unwrap_or_default();
+        Some(super::InspectNode {
+            x: r.left,
+            y: r.top,
+            width,
+            height,
+            app_name: app_name.to_string(),
+            control_type,
+            class_name,
+            automation_id,
+            name,
+        })
+    }
+
     fn element_name(el: &IUIAutomationElement) -> String {
         if let Ok(name) = unsafe { el.CurrentName() } {
             let s = bstr_to_string(&name);
@@ -510,7 +756,7 @@ pub mod win {
 
 #[cfg(not(windows))]
 pub mod win {
-    use super::ComponentBounds;
+    use super::{ComponentBounds, InspectNode};
 
     /// Stub with the same API shape on non-Windows platforms.
     pub struct UiaProbe {
@@ -531,6 +777,17 @@ pub mod win {
             _skip_hwnds: &[isize],
         ) -> Option<ComponentBounds> {
             None
+        }
+
+        pub fn probe_chain(
+            &mut self,
+            _sx: i32,
+            _sy: i32,
+            _max_w: i32,
+            _max_h: i32,
+            _skip_hwnds: &[isize],
+        ) -> Vec<InspectNode> {
+            Vec::new()
         }
     }
 }

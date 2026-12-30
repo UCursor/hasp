@@ -17,6 +17,7 @@ pub enum Tab {
     Picker,
     Ruler,
     Zoom,
+    Pin,
     Shortcuts,
     General,
     Appearance,
@@ -25,7 +26,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const GROUP_TOOLS: [Tab; 5] = [Tab::Tools, Tab::Picker, Tab::Ruler, Tab::Zoom, Tab::Shortcuts];
+    pub const GROUP_TOOLS: [Tab; 6] = [Tab::Tools, Tab::Picker, Tab::Ruler, Tab::Zoom, Tab::Pin, Tab::Shortcuts];
     pub const GROUP_SETTINGS: [Tab; 3] = [Tab::General, Tab::Appearance, Tab::History];
 
     pub fn label(self) -> &'static str {
@@ -34,6 +35,7 @@ impl Tab {
             Tab::Picker => "Color Picker",
             Tab::Ruler => "Ruler",
             Tab::Zoom => "Screen Zoom",
+            Tab::Pin => "Element Pin",
             Tab::Shortcuts => "Shortcuts",
             Tab::General => "General",
             Tab::Appearance => "Appearance",
@@ -47,6 +49,10 @@ pub enum SettingsAction {
     PickNow,
     RulerNow,
     ZoomPreview,
+    PinNow,
+    CopyPinBatch,
+    OpenPinsFolder,
+    ClearPinBatch,
     LaunchNow,
     LaunchEntry(LaunchEntry),
     SaveConfig(Config),
@@ -70,6 +76,8 @@ pub struct SettingsSnapshot {
     pub hk_ruler_err: Option<String>,
     pub hk_zoom_err: Option<String>,
     pub hk_launch_err: Option<String>,
+    pub hk_pin_err: Option<String>,
+    pub pin_count: usize,
     pub tab: Option<Tab>,
     pub show_onboarding: bool,
 }
@@ -134,15 +142,18 @@ pub mod ui {
         ToggleHkPick,
         ToggleHkRuler,
         ToggleHkZoom,
+        ToggleHkPin,
         ToggleHkLaunch,
         RecPick,
         RecRuler,
         RecZoom,
+        RecPin,
         RecLaunch,
         RecApp(usize),
         PresetPick(String),
         PresetRuler(String),
         PresetZoom(String),
+        PresetPin(String),
         PresetLaunch(String),
         FmtPill(ColorFormat),
         ZoomMinus,
@@ -155,6 +166,12 @@ pub mod ui {
         HzPlus,
         ToggleHzGrid,
         BtnZoomPreview,
+        PinDensityPill(crate::pin_core::PinDensity),
+        TogglePinCrops,
+        BtnPinNow,
+        BtnCopyPinBatch,
+        BtnOpenPinsFolder,
+        BtnClearPinBatch,
         BtnLaunchPalette,
         BtnLaunchEntry(usize),
         BtnDeleteEntry(usize),
@@ -174,7 +191,7 @@ pub mod ui {
     struct HitRect { x: i32, y: i32, w: i32, h: i32, id: HitId }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum RecordingTarget { Pick, Ruler, Zoom, Launch, App(usize) }
+    enum RecordingTarget { Pick, Ruler, Zoom, Pin, Launch, App(usize) }
 
     struct Txt { x: i32, y: i32, w: i32, h: i32, s: String, col: Rgb, align: Align, kind: u8 }
 
@@ -209,7 +226,9 @@ pub mod ui {
         toggle_hk_pick: ToggleAnim,
         toggle_hk_ruler: ToggleAnim,
         toggle_hk_zoom: ToggleAnim,
+        toggle_hk_pin: ToggleAnim,
         toggle_hk_launch: ToggleAnim,
+        toggle_pin_crops: ToggleAnim,
         toasts: ToastQueue,
         beam: BorderBeam,
         hits: Vec<HitRect>,
@@ -234,10 +253,11 @@ pub mod ui {
             Tab::Picker => 90 + 36,
             Tab::Ruler => 90 + 36 * 2,
             Tab::Zoom => 90 + 36 * 3,
-            Tab::Shortcuts => 90 + 36 * 4,
-            Tab::General => 90 + 36 * 5 + 32,
-            Tab::Appearance => 90 + 36 * 6 + 32,
-            Tab::History => 90 + 36 * 7 + 32,
+            Tab::Pin => 90 + 36 * 4,
+            Tab::Shortcuts => 90 + 36 * 5,
+            Tab::General => 90 + 36 * 6 + 32,
+            Tab::Appearance => 90 + 36 * 7 + 32,
+            Tab::History => 90 + 36 * 8 + 32,
             Tab::About => win_h - 52,
         }
     }
@@ -433,37 +453,41 @@ pub mod ui {
 
         match st.onb_step {
             0 => {
-                push_t(texts, pad_x, cy, cw - 90, 36, "Welcome to toolbx+".into(), p.text, Align::Left, 6);
+                push_t(texts, pad_x, cy, cw - 90, 36, "Welcome to hasp".into(), p.text, Align::Left, 6);
                 cy += 40;
-                push_t(texts, pad_x, cy, cw, 22, "Quick desktop tools built for rustyfiles. Here is what's new in v0.6.0.".into(), p.text_secondary, Align::Left, 1);
+                push_t(texts, pad_x, cy, cw, 22, "Quick desktop tools for rustyfiles. Here is what's new in v0.7.0.".into(), p.text_secondary, Align::Left, 1);
                 cy += 34;
 
-                // Visual 4-card tool preview showcase right on page 1!
-                let gap = 12;
-                let tw = (cw - gap * 3) / 4;
-                let th = 104;
+                // Colorful 5-card tool preview showcase right on page 1!
+                let gap = 10;
+                let tw = (cw - gap * 4) / 5;
+                let th = 108;
                 let examples = [
-                    (IconKind::Picker, "Color Picker", "Exact hex / rgb"),
-                    (IconKind::Ruler, "UI Ruler", "Wraps elements"),
-                    (IconKind::Zoom, "Screen Zoom", "Smooth bilinear"),
-                    (IconKind::Launcher, "Shortcuts", "Installed apps"),
+                    (IconKind::Picker, "Color Picker", "Hex, RGB, HSL", Rgb::new(72, 168, 255)),
+                    (IconKind::Ruler, "Ruler", "Size & spacing", Rgb::new(52, 211, 153)),
+                    (IconKind::Zoom, "Screen Zoom", "Smooth zoom", Rgb::new(167, 139, 250)),
+                    (IconKind::Pin, "Element Pin", "Notes & uimap", Rgb::new(251, 191, 36)),
+                    (IconKind::Launcher, "Launcher", "Installed apps", Rgb::new(251, 113, 133)),
                 ];
-                for (i, (ic, title, sub)) in examples.iter().enumerate() {
+                for (i, (ic, title, sub, tint)) in examples.iter().enumerate() {
                     let ex = pad_x + i as i32 * (tw + gap);
-                    st.canvas.fill_squircle(ex, cy, tw, th, 10.0, p.card, Some((p.border, 1.0)));
-                    st.canvas.fill_squircle(ex + 14, cy + 14, 32, 32, 8.0, p.card_alt, Some((p.border, 1.0)));
-                    st.canvas.draw_icon(*ic, ex as f32 + 30.0, cy as f32 + 30.0, 15.0, p.accent, 1.0);
-                    push_t(texts, ex + 14, cy + 56, tw - 28, 20, (*title).into(), p.text, Align::Left, 2);
-                    push_t(texts, ex + 14, cy + 77, tw - 28, 16, (*sub).into(), p.text_tertiary, Align::Left, 3);
+                    let card_tint = blend_over_rgb(p.card, *tint, if p.is_dark { 0.08 } else { 0.10 });
+                    let icon_bg = blend_over_rgb(p.card_alt, *tint, if p.is_dark { 0.22 } else { 0.18 });
+                    let border_tint = blend_over_rgb(p.border, *tint, 0.35);
+                    st.canvas.fill_squircle(ex, cy, tw, th, 11.0, card_tint, Some((border_tint, 1.0)));
+                    st.canvas.fill_squircle(ex + 12, cy + 14, 32, 32, 8.0, icon_bg, Some((border_tint, 0.9)));
+                    st.canvas.draw_icon(*ic, ex as f32 + 28.0, cy as f32 + 30.0, 15.0, *tint, 1.0);
+                    push_t(texts, ex + 12, cy + 58, tw - 24, 20, (*title).into(), p.text, Align::Left, 2);
+                    push_t(texts, ex + 12, cy + 79, tw - 24, 16, (*sub).into(), p.text_secondary, Align::Left, 3);
                 }
                 cy += th + 16;
 
                 // Patch notes card
                 st.canvas.fill_squircle(pad_x, cy, cw, 118, 12.0, p.card, Some((p.border, 1.0)));
-                push_t(texts, pad_x + 18, cy + 14, cw - 36, 20, "What's new in v0.6.0".into(), p.accent, Align::Left, 2);
-                push_t(texts, pad_x + 18, cy + 40, cw - 36, 20, "New frosted blue toolbox icon across tray, Start Menu, and rustyfiles".into(), p.text_secondary, Align::Left, 3);
-                push_t(texts, pad_x + 18, cy + 62, cw - 36, 20, "Faster Ctrl/Alt hold guide showing Windows + toolbx+ shortcuts with no dark slab".into(), p.text_secondary, Align::Left, 3);
-                push_t(texts, pad_x + 18, cy + 84, cw - 36, 20, "Bilinear zero-wiggle zoom, sharper UIA ruler wrapping, and Start Menu app picker".into(), p.text_secondary, Align::Left, 3);
+                push_t(texts, pad_x + 18, cy + 14, cw - 36, 20, "What's new in v0.7.0".into(), p.accent, Align::Left, 2);
+                push_t(texts, pad_x + 18, cy + 40, cw - 36, 20, "Rebranded to hasp with a cleaner 3+2 Tools Hub, sharper icons, and plain descriptions".into(), p.text_secondary, Align::Left, 3);
+                push_t(texts, pad_x + 18, cy + 62, cw - 36, 20, "Added Element Pin: pick UI controls, save crops, and copy AI-readable uimap/1 code".into(), p.text_secondary, Align::Left, 3);
+                push_t(texts, pad_x + 18, cy + 84, cw - 36, 20, "Async UIA detection, 5-ray button snapping, and physics white CancelBubble".into(), p.text_secondary, Align::Left, 3);
                 cy += 132;
 
                 draw_row(&mut st.canvas, &mut st.hits, texts, cy, "Start with Windows", "Keep your tools ready quietly in the tray", &st.toggle_auto, st.snap.autostart_on, HitId::ToggleAutostart);
@@ -483,15 +507,17 @@ pub mod ui {
             _ => {
                 push_t(texts, pad_x, cy, cw - 90, 36, "Choose your shortcuts".into(), p.text, Align::Left, 6);
                 cy += 42;
-                push_t(texts, pad_x, cy, cw, 22, "Toggle off any shortcut you don't want. Launch tools from toolbx+ anytime.".into(), p.text_secondary, Align::Left, 1);
-                cy += 36;
+                push_t(texts, pad_x, cy, cw, 22, "Toggle off any shortcut you don't want. Launch tools from hasp anytime.".into(), p.text_secondary, Align::Left, 1);
+                cy += 34;
                 draw_row(&mut st.canvas, &mut st.hits, texts, cy, "Color Picker", &format!("Shortcut: {}", st.snap.config.hotkey_pick), &st.toggle_hk_pick, st.snap.config.enable_pick_hotkey, HitId::ToggleHkPick);
-                cy += 72;
-                draw_row(&mut st.canvas, &mut st.hits, texts, cy, "Ruler & Component Wrap", &format!("Shortcut: {}", st.snap.config.hotkey_ruler), &st.toggle_hk_ruler, st.snap.config.enable_ruler_hotkey, HitId::ToggleHkRuler);
-                cy += 72;
+                cy += 68;
+                draw_row(&mut st.canvas, &mut st.hits, texts, cy, "Ruler", &format!("Shortcut: {}", st.snap.config.hotkey_ruler), &st.toggle_hk_ruler, st.snap.config.enable_ruler_hotkey, HitId::ToggleHkRuler);
+                cy += 68;
                 draw_row(&mut st.canvas, &mut st.hits, texts, cy, "Screen Zoom", &format!("Shortcut: {}", st.snap.config.hotkey_zoom), &st.toggle_hk_zoom, st.snap.config.enable_zoom_hotkey, HitId::ToggleHkZoom);
-                cy += 72;
-                draw_row(&mut st.canvas, &mut st.hits, texts, cy, "App Launcher Palette", &format!("Shortcut: {}", st.snap.config.hotkey_launch), &st.toggle_hk_launch, st.snap.config.enable_launch_hotkey, HitId::ToggleHkLaunch);
+                cy += 68;
+                draw_row(&mut st.canvas, &mut st.hits, texts, cy, "Element Pin", &format!("Shortcut: {}", st.snap.config.hotkey_pin), &st.toggle_hk_pin, st.snap.config.enable_pin_hotkey, HitId::ToggleHkPin);
+                cy += 68;
+                draw_row(&mut st.canvas, &mut st.hits, texts, cy, "App Launcher", &format!("Shortcut: {}", st.snap.config.hotkey_launch), &st.toggle_hk_launch, st.snap.config.enable_launch_hotkey, HitId::ToggleHkLaunch);
             }
         }
 
@@ -557,9 +583,9 @@ pub mod ui {
         st.canvas.stroke_squircle(0, 0, w, h, 10.0, 1.0, p.border, 0.85);
 
         // Sidebar brand title & Tools-FIRST groups!
-        push_t(&mut texts, 20, 18, SB_W - 36, 30, "toolbx+".into(), p.text, Align::Left, 0);
+        push_t(&mut texts, 20, 18, SB_W - 36, 30, "hasp".into(), p.text, Align::Left, 0);
         push_t(&mut texts, 20, 68, SB_W - 36, 18, "Tools".into(), p.text_tertiary, Align::Left, 3);
-        push_t(&mut texts, 20, 90 + 36 * 5 + 10, SB_W - 36, 18, "Settings".into(), p.text_tertiary, Align::Left, 3);
+        push_t(&mut texts, 20, 90 + 36 * 6 + 10, SB_W - 36, 18, "Settings".into(), p.text_tertiary, Align::Left, 3);
 
         // Active indicator pill + 3px left accent bar
         let pill_y = st.pill_y.round() as i32;
@@ -578,6 +604,7 @@ pub mod ui {
                 Tab::Picker => IconKind::Picker,
                 Tab::Ruler => IconKind::Ruler,
                 Tab::Zoom => IconKind::Zoom,
+                Tab::Pin => IconKind::Pin,
                 Tab::Shortcuts => IconKind::Launcher,
                 Tab::General => IconKind::Settings,
                 Tab::Appearance => IconKind::Palette,
@@ -683,28 +710,52 @@ pub mod ui {
         match st.tab {
             Tab::Tools => {
                 let gap = 14;
-                let bw = (cw - gap) / 2;
-                let bh = 164;
-                let cards = [
-                    (0, 0, IconKind::Picker, "Color Picker", "Exact pixels · wheel zooms · Tab format", &st.snap.config.hotkey_pick, st.snap.config.enable_pick_hotkey, "Pick Color", HitId::BtnPickNow, Tab::Picker),
-                    (1, 0, IconKind::Ruler, "Ruler", "Wraps elements · drag point-to-point", &st.snap.config.hotkey_ruler, st.snap.config.enable_ruler_hotkey, "Open Ruler", HitId::BtnRulerNow, Tab::Ruler),
-                    (0, 1, IconKind::Zoom, "Screen Zoom", "Smooth whole-screen · G for pixels", &st.snap.config.hotkey_zoom, st.snap.config.enable_zoom_hotkey, "Zoom Screen", HitId::BtnZoomPreview, Tab::Zoom),
-                    (1, 1, IconKind::Launcher, "App Launcher", "Search & launch your installed apps", &st.snap.config.hotkey_launch, st.snap.config.enable_launch_hotkey, "Open Palette", HitId::BtnLaunchPalette, Tab::Shortcuts),
+                // Row 1: 3 equal cards (Color Picker, Ruler, Screen Zoom)
+                let bw3 = (cw - gap * 2) / 3;
+                let bh = 212;
+                let row1 = [
+                    (0, IconKind::Picker, "Color Picker", "Pick any color on screen", "and copy hex, RGB, or HSL.", &st.snap.config.hotkey_pick, st.snap.config.enable_pick_hotkey, "Pick Color", HitId::BtnPickNow),
+                    (1, IconKind::Ruler, "Ruler", "Measure distances or check", "the size of any control.", &st.snap.config.hotkey_ruler, st.snap.config.enable_ruler_hotkey, "Open Ruler", HitId::BtnRulerNow),
+                    (2, IconKind::Zoom, "Screen Zoom", "Smoothly zoom the whole", "screen to check fine details.", &st.snap.config.hotkey_zoom, st.snap.config.enable_zoom_hotkey, "Zoom Screen", HitId::BtnZoomPreview),
                 ];
-                for (col, row, ic, title, desc, hk, hk_on, btn_lbl, btn_id, _nav_t) in cards {
-                    let bx = cx + col * (bw + gap);
-                    let by = cy + row * (bh + gap);
-                    st.canvas.fill_squircle(bx, by, bw, bh, 12.0, card, Some((p.border, 1.0)));
-                    if glass_fx { apply_glass_sheen(&mut st.canvas, bx, by, bw, 36, p.is_dark, 0.25); }
-                    st.canvas.fill_squircle(bx + 18, by + 18, 36, 36, 9.0, card_in, Some((p.border, 1.0)));
-                    st.canvas.draw_icon(ic, bx as f32 + 36.0, by as f32 + 36.0, 16.0, p.accent, 1.0);
+                for (col, ic, title, desc1, desc2, hk, hk_on, btn_lbl, btn_id) in row1 {
+                    let bx = cx + col * (bw3 + gap);
+                    let by = cy;
+                    st.canvas.fill_squircle(bx, by, bw3, bh, 12.0, card, Some((p.border, 1.0)));
+                    if glass_fx { apply_glass_sheen(&mut st.canvas, bx, by, bw3, 36, p.is_dark, 0.25); }
+                    st.canvas.fill_squircle(bx + 18, by + 18, 38, 38, 10.0, card_in, Some((p.border, 1.0)));
+                    st.canvas.draw_icon(ic, bx as f32 + 37.0, by as f32 + 37.0, 17.0, p.accent, 1.0);
                     let badge = if hk_on { hk.as_str() } else { "Off" };
-                    let badge_w = (badge.len() as i32 * 7 + 16).max(46);
-                    st.canvas.fill_squircle(bx + bw - 18 - badge_w, by + 23, badge_w, 24, 6.0, card_in, Some((p.border, 1.0)));
-                    push_t(&mut texts, bx + bw - 18 - badge_w, by + 23, badge_w, 24, badge.into(), if hk_on { p.text_secondary } else { p.text_tertiary }, Align::Center, 3);
-                    push_t(&mut texts, bx + 18, by + 64, bw - 36, 22, title.into(), p.text, Align::Left, 2);
-                    push_t(&mut texts, bx + 18, by + 88, bw - 36, 22, desc.into(), p.text_secondary, Align::Left, 3);
-                    draw_btn(&mut st.canvas, &mut st.hits, &mut texts, bx + 18, by + bh - 48, bw - 36, 32, btn_lbl, true, btn_id, &st.hover, &p);
+                    let badge_w = (badge.len() as i32 * 7 + 14).max(42);
+                    st.canvas.fill_squircle(bx + bw3 - 18 - badge_w, by + 25, badge_w, 24, 6.0, card_in, Some((p.border, 1.0)));
+                    push_t(&mut texts, bx + bw3 - 18 - badge_w, by + 25, badge_w, 24, badge.into(), if hk_on { p.text_secondary } else { p.text_tertiary }, Align::Center, 3);
+                    push_t(&mut texts, bx + 18, by + 72, bw3 - 36, 22, title.into(), p.text, Align::Left, 2);
+                    push_t(&mut texts, bx + 18, by + 100, bw3 - 36, 18, desc1.into(), p.text_secondary, Align::Left, 3);
+                    push_t(&mut texts, bx + 18, by + 119, bw3 - 36, 18, desc2.into(), p.text_secondary, Align::Left, 3);
+                    draw_btn(&mut st.canvas, &mut st.hits, &mut texts, bx + 18, by + bh - 48, bw3 - 36, 32, btn_lbl, true, btn_id, &st.hover, &p);
+                }
+
+                // Row 2: 2 equal cards (Element Pin, App Launcher)
+                let bw2 = (cw - gap) / 2;
+                let ry2 = cy + bh + gap;
+                let row2 = [
+                    (0, IconKind::Pin, "Element Pin", "Select buttons or areas on screen to copy", "structured notes, colors, and layout.", &st.snap.config.hotkey_pin, st.snap.config.enable_pin_hotkey, "Pick Elements", HitId::BtnPinNow),
+                    (1, IconKind::Launcher, "App Launcher", "Search and open your installed apps and", "folders with a single shortcut.", &st.snap.config.hotkey_launch, st.snap.config.enable_launch_hotkey, "Open Launcher", HitId::BtnLaunchPalette),
+                ];
+                for (col, ic, title, desc1, desc2, hk, hk_on, btn_lbl, btn_id) in row2 {
+                    let bx = cx + col * (bw2 + gap);
+                    st.canvas.fill_squircle(bx, ry2, bw2, bh, 12.0, card, Some((p.border, 1.0)));
+                    if glass_fx { apply_glass_sheen(&mut st.canvas, bx, ry2, bw2, 36, p.is_dark, 0.25); }
+                    st.canvas.fill_squircle(bx + 18, ry2 + 18, 38, 38, 10.0, card_in, Some((p.border, 1.0)));
+                    st.canvas.draw_icon(ic, bx as f32 + 37.0, ry2 as f32 + 37.0, 17.0, p.accent, 1.0);
+                    let badge = if hk_on { hk.as_str() } else { "Off" };
+                    let badge_w = (badge.len() as i32 * 7 + 14).max(42);
+                    st.canvas.fill_squircle(bx + bw2 - 18 - badge_w, ry2 + 25, badge_w, 24, 6.0, card_in, Some((p.border, 1.0)));
+                    push_t(&mut texts, bx + bw2 - 18 - badge_w, ry2 + 25, badge_w, 24, badge.into(), if hk_on { p.text_secondary } else { p.text_tertiary }, Align::Center, 3);
+                    push_t(&mut texts, bx + 18, ry2 + 72, bw2 - 36, 22, title.into(), p.text, Align::Left, 2);
+                    push_t(&mut texts, bx + 18, ry2 + 100, bw2 - 36, 18, desc1.into(), p.text_secondary, Align::Left, 3);
+                    push_t(&mut texts, bx + 18, ry2 + 119, bw2 - 36, 18, desc2.into(), p.text_secondary, Align::Left, 3);
+                    draw_btn(&mut st.canvas, &mut st.hits, &mut texts, bx + 18, ry2 + bh - 48, bw2 - 36, 32, btn_lbl, true, btn_id, &st.hover, &p);
                 }
             }
             Tab::Picker => {
@@ -793,6 +844,48 @@ pub mod ui {
                 draw_row_toggle(&mut st.canvas, &mut st.hits, &mut texts, cy, 62, "Remember Last Zoom", Some("Saves the zoom scale you adjusted live while zooming"), &st.toggle_grid, st.snap.config.hyperzoom_grid, HitId::ToggleHzGrid, &p);
                 cy += 80;
                 draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx, cy, 184, 38, "Zoom Screen Now", true, HitId::BtnZoomPreview, &st.hover, &p);
+            }
+            Tab::Pin => {
+                use crate::pin_core::PinDensity;
+                draw_hk_card(
+                    &mut st.canvas, &mut st.hits, &mut texts, cy,
+                    "Element Pin Shortcut", "Select buttons or areas on screen to copy notes, colors, and layout",
+                    &st.snap.config.hotkey_pin, st.snap.config.enable_pin_hotkey, &st.toggle_hk_pin, HitId::ToggleHkPin,
+                    &st.snap.hk_pin_err, st.recording == Some(RecordingTarget::Pin), HitId::RecPin,
+                    &[("Alt+X", HitId::PresetPin("Alt+X".into())), ("Ctrl+Shift+X", HitId::PresetPin("Ctrl+Shift+X".into())), ("F10", HitId::PresetPin("F10".into()))],
+                    &st.beam, &st.hover, &p,
+                );
+                cy += 116;
+                st.canvas.fill_squircle(cx, cy, cw, 108, 10.0, card, Some((p.border, 1.0)));
+                push_t(&mut texts, cx + 18, cy + 12, cw - 36, 20, "Prompt Density".into(), p.text, Align::Left, 2);
+                push_t(&mut texts, cx + 18, cy + 33, cw - 36, 16, "Press Tab while picking to switch Lean or Style output".into(), p.text_secondary, Align::Left, 3);
+                let active_d = st.snap.config.parsed_pin_density();
+                let gap = 10;
+                let pw = (cw - 36 - gap) / 2;
+                for (i, (d, desc)) in [(PinDensity::Lean, "Lean (selector + note)"), (PinDensity::Style, "Style (+ bounds & stack)")].iter().enumerate() {
+                    let px = cx + 18 + i as i32 * (pw + gap);
+                    let sel = *d == active_d;
+                    let id = HitId::PinDensityPill(*d);
+                    st.canvas.fill_squircle(px, cy + 58, pw, 34, 8.0, if sel { p.accent } else if st.hover.as_ref() == Some(&id) { p.hover } else { card_in }, Some((if sel { p.accent } else { p.border }, 1.0)));
+                    st.hits.push(HitRect { x: px, y: cy + 58, w: pw, h: 34, id });
+                    push_t(&mut texts, px, cy + 58, pw, 34, (*desc).into(), if sel { p.accent_text } else { p.text }, Align::Center, 2);
+                }
+                cy += 122;
+                draw_row_toggle(&mut st.canvas, &mut st.hits, &mut texts, cy, 62, "Save PNG Crops", Some("Saves tight element screenshots locally under pins\\"), &st.toggle_pin_crops, st.snap.config.pin_save_crops, HitId::TogglePinCrops, &p);
+                cy += 76;
+                st.canvas.fill_squircle(cx, cy, cw, 68, 10.0, card, Some((p.border, 1.0)));
+                let cnt_lbl = match st.snap.pin_count {
+                    0 => "Last Batch (empty)".to_string(),
+                    1 => "Last Batch (1 pin saved)".to_string(),
+                    n => format!("Last Batch ({n} pins saved)"),
+                };
+                push_t(&mut texts, cx + 18, cy + 13, cw - 320, 20, cnt_lbl, p.text, Align::Left, 2);
+                push_t(&mut texts, cx + 18, cy + 34, cw - 320, 16, "Scroll walks parent tree · Shift+Click skips note".into(), p.text_secondary, Align::Left, 3);
+                draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx + cw - 294, cy + 18, 104, 32, "Copy Again", false, HitId::BtnCopyPinBatch, &st.hover, &p);
+                draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx + cw - 182, cy + 18, 92, 32, "Folder", false, HitId::BtnOpenPinsFolder, &st.hover, &p);
+                draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx + cw - 82, cy + 18, 66, 32, "Clear", false, HitId::BtnClearPinBatch, &st.hover, &p);
+                cy += 84;
+                draw_btn(&mut st.canvas, &mut st.hits, &mut texts, cx, cy, 184, 38, "Pick Elements Now", true, HitId::BtnPinNow, &st.hover, &p);
             }
             Tab::Shortcuts => {
                 draw_hk_card(
@@ -993,6 +1086,14 @@ pub mod ui {
                 st.pending.push(SettingsAction::RebindHotkeys);
                 push_toast(st, format!("Zoom → {fmt}"), false);
             }
+            RecordingTarget::Pin => {
+                st.snap.config.hotkey_pin = fmt.clone();
+                st.snap.config.enable_pin_hotkey = true;
+                st.toggle_hk_pin.set(true);
+                st.pending.push(SettingsAction::SaveConfig(st.snap.config.clone()));
+                st.pending.push(SettingsAction::RebindHotkeys);
+                push_toast(st, format!("Element Pin → {fmt}"), false);
+            }
             RecordingTarget::Launch => {
                 st.snap.config.hotkey_launch = fmt.clone();
                 st.snap.config.enable_launch_hotkey = true;
@@ -1166,6 +1267,13 @@ pub mod ui {
                 st.pending.push(SettingsAction::RebindHotkeys);
                 start_timer(st);
             }
+            HitId::ToggleHkPin => {
+                st.snap.config.enable_pin_hotkey = !st.snap.config.enable_pin_hotkey;
+                st.toggle_hk_pin.set(st.snap.config.enable_pin_hotkey);
+                st.pending.push(SettingsAction::SaveConfig(st.snap.config.clone()));
+                st.pending.push(SettingsAction::RebindHotkeys);
+                start_timer(st);
+            }
             HitId::ToggleHkLaunch => {
                 st.snap.config.enable_launch_hotkey = !st.snap.config.enable_launch_hotkey;
                 st.toggle_hk_launch.set(st.snap.config.enable_launch_hotkey);
@@ -1176,11 +1284,13 @@ pub mod ui {
             HitId::RecPick => begin_record(st, RecordingTarget::Pick),
             HitId::RecRuler => begin_record(st, RecordingTarget::Ruler),
             HitId::RecZoom => begin_record(st, RecordingTarget::Zoom),
+            HitId::RecPin => begin_record(st, RecordingTarget::Pin),
             HitId::RecLaunch => begin_record(st, RecordingTarget::Launch),
             HitId::RecApp(i) => begin_record(st, RecordingTarget::App(i)),
             HitId::PresetPick(s) => apply_hk(st, RecordingTarget::Pick, s),
             HitId::PresetRuler(s) => apply_hk(st, RecordingTarget::Ruler, s),
             HitId::PresetZoom(s) => apply_hk(st, RecordingTarget::Zoom, s),
+            HitId::PresetPin(s) => apply_hk(st, RecordingTarget::Pin, s),
             HitId::PresetLaunch(s) => apply_hk(st, RecordingTarget::Launch, s),
             HitId::FmtPill(f) => {
                 st.snap.config.color_format = f.id().to_string();
@@ -1231,6 +1341,27 @@ pub mod ui {
                 start_timer(st);
             }
             HitId::BtnZoomPreview => st.pending.push(SettingsAction::ZoomPreview),
+            HitId::PinDensityPill(d) => {
+                st.snap.config.pin_density = d.id().to_string();
+                st.pending.push(SettingsAction::SaveConfig(st.snap.config.clone()));
+                push_toast(st, format!("Density → {}", d.label()), false);
+            }
+            HitId::TogglePinCrops => {
+                st.snap.config.pin_save_crops = !st.snap.config.pin_save_crops;
+                st.toggle_pin_crops.set(st.snap.config.pin_save_crops);
+                st.pending.push(SettingsAction::SaveConfig(st.snap.config.clone()));
+                start_timer(st);
+            }
+            HitId::BtnPinNow => st.pending.push(SettingsAction::PinNow),
+            HitId::BtnCopyPinBatch => {
+                st.pending.push(SettingsAction::CopyPinBatch);
+                if st.snap.pin_count > 0 { push_toast(st, "Copied pinned batch", false); }
+            }
+            HitId::BtnOpenPinsFolder => st.pending.push(SettingsAction::OpenPinsFolder),
+            HitId::BtnClearPinBatch => {
+                st.pending.push(SettingsAction::ClearPinBatch);
+                push_toast(st, "Cleared saved pins", false);
+            }
             HitId::BtnLaunchPalette => st.pending.push(SettingsAction::LaunchNow),
             HitId::BtnLaunchEntry(i) => { if let Some(e) = st.snap.entries.get(i).cloned() { st.pending.push(SettingsAction::LaunchEntry(e)); } }
             HitId::BtnDeleteEntry(i) => {
@@ -1333,6 +1464,8 @@ pub mod ui {
                         active |= st.toggle_hk_ruler.step(dt);
                         active |= st.toggle_hk_zoom.step(dt);
                         active |= st.toggle_hk_launch.step(dt);
+                        active |= st.toggle_hk_pin.step(dt);
+                        active |= st.toggle_pin_crops.step(dt);
                         active |= st.toasts.step(dt);
                         active |= st.beam.step(dt);
                         redraw = active || st.toasts.has_active();
@@ -1486,7 +1619,9 @@ pub mod ui {
             toggle_hk_pick: ToggleAnim::new(snap.config.enable_pick_hotkey),
             toggle_hk_ruler: ToggleAnim::new(snap.config.enable_ruler_hotkey),
             toggle_hk_zoom: ToggleAnim::new(snap.config.enable_zoom_hotkey),
+            toggle_hk_pin: ToggleAnim::new(snap.config.enable_pin_hotkey),
             toggle_hk_launch: ToggleAnim::new(snap.config.enable_launch_hotkey),
+            toggle_pin_crops: ToggleAnim::new(snap.config.pin_save_crops),
             snap,
             tab,
             pill_y: py,
@@ -1532,6 +1667,7 @@ pub mod ui {
         history: Option<crate::history::History>,
         config: Option<Config>,
         hk_errs: (Option<String>, Option<String>, Option<String>, Option<String>),
+        hk_pin_err: Option<String>,
     ) {
         SSTATE.with(|s| {
             if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() && unsafe { IsWindow(st.hwnd).as_bool() } {
@@ -1539,12 +1675,24 @@ pub mod ui {
                 if let Some(c) = config {
                     st.zoom_anim.set_target(c.clamped_zoom() as f32);
                     st.hz_anim.set_target(c.clamped_hyperzoom() as f32);
+                    st.toggle_hk_pin.set(c.enable_pin_hotkey);
+                    st.toggle_pin_crops.set(c.pin_save_crops);
                     st.snap.config = c;
                 }
                 st.snap.hk_pick_err = hk_errs.0;
                 st.snap.hk_ruler_err = hk_errs.1;
                 st.snap.hk_zoom_err = hk_errs.2;
                 st.snap.hk_launch_err = hk_errs.3;
+                st.snap.hk_pin_err = hk_pin_err;
+                unsafe { let _ = InvalidateRect(st.hwnd, None, false); }
+            }
+        });
+    }
+
+    pub fn refresh_pin_count(count: usize) {
+        SSTATE.with(|s| {
+            if let Ok(mut g) = s.try_borrow_mut() && let Some(st) = g.as_mut() && unsafe { IsWindow(st.hwnd).as_bool() } {
+                st.snap.pin_count = count;
                 unsafe { let _ = InvalidateRect(st.hwnd, None, false); }
             }
         });

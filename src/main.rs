@@ -8,6 +8,7 @@ mod appicon;
 mod apps_index;
 mod args;
 mod autostart;
+mod cancel_bubble;
 mod capture;
 mod clipboard;
 mod color_core;
@@ -27,8 +28,10 @@ mod look;
 mod look_watch;
 mod measure;
 mod overlay_pick;
+mod overlay_pin;
 mod overlay_ruler;
 mod paths;
+mod pin_core;
 mod raster;
 mod settings_window;
 mod shaders;
@@ -40,13 +43,14 @@ use args::{Command, current_packed_version, parse_args};
 use config::{Config, load_launch_entries, save_launch_entries};
 use history::History;
 use hotkey::{
-    HOTKEY_ID_APP_BASE, HOTKEY_ID_LAUNCH, HOTKEY_ID_PICK, HOTKEY_ID_RULER, HOTKEY_ID_ZOOM,
-    Hotkey, HotkeyRegistration, parse_hotkey,
+    HOTKEY_ID_APP_BASE, HOTKEY_ID_LAUNCH, HOTKEY_ID_PICK, HOTKEY_ID_PIN, HOTKEY_ID_RULER,
+    HOTKEY_ID_ZOOM, Hotkey, HotkeyRegistration, parse_hotkey,
 };
 use instance::{
     REMOTE_REPLY_STAY, REMOTE_REPLY_TAKEOVER, SendOutcome, WM_APP_DO_LAUNCH, WM_APP_DO_MEASURE,
-    WM_APP_DO_ONBOARDING, WM_APP_DO_PICK, WM_APP_DO_SETTINGS, WM_APP_DO_ZOOM, WM_APP_LOOK_CHANGED,
-    WM_APP_REMOTE, WM_APP_TRAY, decode_command, host_class_wide, send_remote, wait_for_host_gone,
+    WM_APP_DO_ONBOARDING, WM_APP_DO_PICK, WM_APP_DO_PIN, WM_APP_DO_SETTINGS, WM_APP_DO_ZOOM,
+    WM_APP_LOOK_CHANGED, WM_APP_REMOTE, WM_APP_TRAY, decode_command, host_class_wide, send_remote,
+    wait_for_host_gone,
 };
 use launch_spec::LaunchEntry;
 use layout::Layout;
@@ -149,6 +153,8 @@ struct AppState {
     hk_zoom: Option<HotkeyRegistration>,
     hk_zoom_parsed: Option<Hotkey>,
     hk_launch: Option<HotkeyRegistration>,
+    hk_pin: Option<HotkeyRegistration>,
+    hk_pin_err: Option<String>,
     hk_apps: Vec<(i32, usize, HotkeyRegistration)>,
     hk_errs: (Option<String>, Option<String>, Option<String>, Option<String>),
     overlay_busy: bool,
@@ -185,6 +191,7 @@ impl AppState {
         if self.config.enable_ruler_hotkey { out.push((self.config.hotkey_ruler.clone(), "Ruler".into())); }
         if self.config.enable_zoom_hotkey { out.push((self.config.hotkey_zoom.clone(), "Screen Zoom".into())); }
         if self.config.enable_launch_hotkey { out.push((self.config.hotkey_launch.clone(), "App Launcher".into())); }
+        if self.config.enable_pin_hotkey { out.push((self.config.hotkey_pin.clone(), "Element Pin".into())); }
         for e in &self.entries {
             if let Some(ref hk) = e.hotkey && !hk.trim().is_empty() {
                 out.push((hk.clone(), e.title.clone()));
@@ -199,6 +206,8 @@ impl AppState {
         self.hk_zoom = None;
         self.hk_zoom_parsed = None;
         self.hk_launch = None;
+        self.hk_pin = None;
+        self.hk_pin_err = None;
         self.hk_apps.clear();
         self.hk_errs = (None, None, None, None);
 
@@ -238,6 +247,15 @@ impl AppState {
                 Err(e) => self.hk_errs.3 = Some(e.to_string()),
             }
         }
+        if self.config.enable_pin_hotkey {
+            match parse_hotkey(&self.config.hotkey_pin) {
+                Ok(hk) => match HotkeyRegistration::register(self.hwnd, HOTKEY_ID_PIN, hk) {
+                    Ok(r) => self.hk_pin = Some(r),
+                    Err(e) => self.hk_pin_err = Some(e.to_string()),
+                },
+                Err(e) => self.hk_pin_err = Some(e.to_string()),
+            }
+        }
         for (i, entry) in self.entries.iter().enumerate() {
             let Some(spec) = entry.hotkey.as_deref().filter(|s| !s.trim().is_empty()) else { continue; };
             let id = HOTKEY_ID_APP_BASE + i as i32;
@@ -247,10 +265,13 @@ impl AppState {
                 self.hk_apps.push((id, i, reg));
             }
         }
-        settings_window::ui::refresh_data(None, None, self.hk_errs.clone());
+        settings_window::ui::refresh_data(None, None, self.hk_errs.clone(), self.hk_pin_err.clone());
     }
 
     fn snapshot(&self, tab: Option<Tab>, show_onboarding: bool) -> SettingsSnapshot {
+        let pin_count = pin_core::batch_file()
+            .map(|p| pin_core::load_batch(&p).pins.len())
+            .unwrap_or(0);
         SettingsSnapshot {
             config: self.config.clone(),
             entries: self.entries.clone(),
@@ -262,6 +283,8 @@ impl AppState {
             hk_ruler_err: self.hk_errs.1.clone(),
             hk_zoom_err: self.hk_errs.2.clone(),
             hk_launch_err: self.hk_errs.3.clone(),
+            hk_pin_err: self.hk_pin_err.clone(),
+            pin_count,
             tab,
             show_onboarding,
         }
@@ -277,6 +300,29 @@ fn handle_settings_action(action: SettingsAction) -> Result<(), String> {
         SettingsAction::PickNow => { APP.with(|a| { if let Ok(g) = a.try_borrow() && let Some(st) = g.as_ref() { unsafe { let _ = PostMessageW(st.hwnd, WM_APP_DO_PICK, WPARAM(0), LPARAM(0)); } } }); Ok(()) }
         SettingsAction::RulerNow => { APP.with(|a| { if let Ok(g) = a.try_borrow() && let Some(st) = g.as_ref() { unsafe { let _ = PostMessageW(st.hwnd, WM_APP_DO_MEASURE, WPARAM(0), LPARAM(0)); } } }); Ok(()) }
         SettingsAction::ZoomPreview => { APP.with(|a| { if let Ok(g) = a.try_borrow() && let Some(st) = g.as_ref() { unsafe { let _ = PostMessageW(st.hwnd, WM_APP_DO_ZOOM, WPARAM(1), LPARAM(0)); } } }); Ok(()) }
+        SettingsAction::PinNow => { APP.with(|a| { if let Ok(g) = a.try_borrow() && let Some(st) = g.as_ref() { unsafe { let _ = PostMessageW(st.hwnd, WM_APP_DO_PIN, WPARAM(0), LPARAM(0)); } } }); Ok(()) }
+        SettingsAction::CopyPinBatch => {
+            let Some(bf) = pin_core::batch_file() else { return Err("No pins folder".into()); };
+            let batch = pin_core::load_batch(&bf);
+            let density = APP.with(|a| a.try_borrow().ok().and_then(|g| g.as_ref().map(|st| st.config.parsed_pin_density())).unwrap_or(pin_core::PinDensity::Style));
+            let prompt = pin_core::format_agent_prompt(&batch, density);
+            if prompt.is_empty() { return Err("No pinned elements yet".into()); }
+            clipboard::write_text(&prompt).map_err(|e| e.to_string())
+        }
+        SettingsAction::OpenPinsFolder => {
+            if let Some(dir) = pin_core::pins_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = launch::execute_entry(&LaunchEntry { id: "pins".into(), title: "Pins".into(), kind: launch_spec::LaunchKind::Folder, target: dir.display().to_string(), args: Vec::new(), working_dir: None, hotkey: None });
+            }
+            Ok(())
+        }
+        SettingsAction::ClearPinBatch => {
+            if let Some(dir) = pin_core::pins_dir() {
+                pin_core::clear_saved_pins(&dir);
+            }
+            settings_window::ui::refresh_pin_count(0);
+            Ok(())
+        }
         SettingsAction::LaunchNow => { APP.with(|a| { if let Ok(g) = a.try_borrow() && let Some(st) = g.as_ref() { unsafe { let _ = PostMessageW(st.hwnd, WM_APP_DO_LAUNCH, WPARAM(0), LPARAM(0)); } } }); Ok(()) }
         SettingsAction::LaunchEntry(entry) => launch::execute_entry(&entry),
         SettingsAction::SaveConfig(cfg) => {
@@ -388,6 +434,7 @@ fn do_pick() {
                     Some(st.history.clone()),
                     if cfg_changed { Some(st.config.clone()) } else { None },
                     st.hk_errs.clone(),
+                    st.hk_pin_err.clone(),
                 );
                 // Quiet in-window feedback only, no Windows balloon notification.
                 settings_window::ui::notify_toast(format!("Copied {}", pick.formatted), false);
@@ -434,7 +481,39 @@ fn do_zoom(preview: bool) {
             if st.config.hyperzoom_grid && new_scale != st.config.hyperzoom_scale {
                 st.config.hyperzoom_scale = new_scale.clamp(2, 12);
                 if let Some(ref p) = st.config_path { let _ = st.config.save(p); }
-                settings_window::ui::refresh_data(None, Some(st.config.clone()), st.hk_errs.clone());
+                settings_window::ui::refresh_data(None, Some(st.config.clone()), st.hk_errs.clone(), st.hk_pin_err.clone());
+            }
+        }
+    });
+}
+
+#[cfg(windows)]
+fn do_pin() {
+    let args = APP.with(|a| {
+        let mut g = a.try_borrow_mut().ok()?;
+        let st = g.as_mut()?;
+        if st.overlay_busy { return None; }
+        st.overlay_busy = true;
+        Some((st.config.parsed_pin_density(), st.config.pin_save_crops, st.palette.clone()))
+    });
+    let Some((density, save_crops, pal)) = args else { return; };
+    let res = overlay_pin::run_pin_picker(density, save_crops, &pal);
+    APP.with(|a| {
+        if let Ok(mut g) = a.try_borrow_mut() && let Some(st) = g.as_mut() {
+            st.overlay_busy = false;
+            if let Some(r) = res {
+                let mut cfg_changed = false;
+                if r.density.id() != st.config.pin_density {
+                    st.config.pin_density = r.density.id().to_string();
+                    if let Some(ref p) = st.config_path { let _ = st.config.save(p); }
+                    cfg_changed = true;
+                }
+                settings_window::ui::refresh_pin_count(r.count);
+                if cfg_changed {
+                    settings_window::ui::refresh_data(None, Some(st.config.clone()), st.hk_errs.clone(), st.hk_pin_err.clone());
+                }
+                let lbl = if r.count == 1 { "1 pin".to_string() } else { format!("{} pins", r.count) };
+                settings_window::ui::notify_toast(format!("Copied {lbl}"), false);
             }
         }
     });
@@ -467,6 +546,7 @@ fn parse_tab_arg(name: Option<&str>) -> Option<Tab> {
         "picker" | "color" => Some(Tab::Picker),
         "ruler" | "measure" => Some(Tab::Ruler),
         "zoom" | "hyperzoom" => Some(Tab::Zoom),
+        "pin" | "snag" => Some(Tab::Pin),
         "about" => Some(Tab::About),
         _ => None,
     }
@@ -515,6 +595,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
                     HOTKEY_ID_PICK => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PICK, WPARAM(0), LPARAM(0)); },
                     HOTKEY_ID_RULER => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_MEASURE, WPARAM(0), LPARAM(0)); },
                     HOTKEY_ID_ZOOM => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_ZOOM, WPARAM(0), LPARAM(0)); },
+                    HOTKEY_ID_PIN => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PIN, WPARAM(0), LPARAM(0)); },
                     HOTKEY_ID_LAUNCH => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_LAUNCH, WPARAM(0), LPARAM(0)); },
                     other => {
                         let entry = APP.with(|a| {
@@ -531,6 +612,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
             WM_APP_DO_PICK => { do_pick(); LRESULT(0) }
             WM_APP_DO_MEASURE => { do_measure(); LRESULT(0) }
             WM_APP_DO_ZOOM => { do_zoom(wparam.0 != 0); LRESULT(0) }
+            WM_APP_DO_PIN => { do_pin(); LRESULT(0) }
             WM_APP_DO_LAUNCH => { do_launch(); LRESULT(0) }
             WM_APP_DO_SETTINGS => { open_settings(None, false); LRESULT(0) }
             WM_APP_DO_ONBOARDING => { open_settings(None, true); LRESULT(0) }
@@ -546,6 +628,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
                             tray::TrayCommand::Pick => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PICK, WPARAM(0), LPARAM(0)); },
                             tray::TrayCommand::Ruler => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_MEASURE, WPARAM(0), LPARAM(0)); },
                             tray::TrayCommand::Zoom => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_ZOOM, WPARAM(1), LPARAM(0)); },
+                            tray::TrayCommand::Pin => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PIN, WPARAM(0), LPARAM(0)); },
                             tray::TrayCommand::Launch => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_LAUNCH, WPARAM(0), LPARAM(0)); },
                             tray::TrayCommand::Settings => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_SETTINGS, WPARAM(0), LPARAM(0)); },
                             tray::TrayCommand::Quit => { settings_window::ui::close_if_open(); unsafe { let _ = DestroyWindow(hwnd); } }
@@ -570,6 +653,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
                     Some(Command::Pick) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PICK, WPARAM(0), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
                     Some(Command::Measure) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_MEASURE, WPARAM(0), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
                     Some(Command::Zoom) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_ZOOM, WPARAM(1), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
+                    Some(Command::Pin) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PIN, WPARAM(0), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
                     Some(Command::Launch) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_LAUNCH, WPARAM(0), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
                     Some(Command::Settings) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_SETTINGS, WPARAM(0), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
                     Some(Command::Onboarding) => { unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_ONBOARDING, WPARAM(0), LPARAM(0)); } LRESULT(REMOTE_REPLY_STAY) }
@@ -620,7 +704,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
     let mut st = AppState {
         hwnd, cli_theme, config_path, launch_path, state_path, look_path, config, entries, history,
         look, palette, _tray: tray, _watcher: watcher, hk_pick: None, hk_ruler: None, hk_zoom: None,
-        hk_zoom_parsed: None, hk_launch: None, hk_apps: Vec::new(),
+        hk_zoom_parsed: None, hk_launch: None, hk_pin: None, hk_pin_err: None, hk_apps: Vec::new(),
         hk_errs: (None, None, None, None), overlay_busy: false,
     };
     st.rebind_hotkeys();
@@ -641,6 +725,7 @@ fn run_host(initial: Command, cli_theme: Option<Theme>, initial_tab: Option<Stri
         Command::Pick => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PICK, WPARAM(0), LPARAM(0)); },
         Command::Measure => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_MEASURE, WPARAM(0), LPARAM(0)); },
         Command::Zoom => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_ZOOM, WPARAM(1), LPARAM(0)); },
+        Command::Pin => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_PIN, WPARAM(0), LPARAM(0)); },
         Command::Launch => unsafe { let _ = PostMessageW(hwnd, WM_APP_DO_LAUNCH, WPARAM(0), LPARAM(0)); },
         Command::Resident | Command::Quit | Command::Uninstall { .. } => {}
     }

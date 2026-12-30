@@ -2,11 +2,11 @@
   <img src="assets/toolbx-plus-256.png" width="96" alt="toolbx+ icon" />
 </p>
 
-<h1 align="center">toolbx+</h1>
+<h1 align="center">hasp</h1>
 
 <p align="center">
-  A fast, lightweight, 100% offline desktop utility add-on for <a href="https://github.com/gelenmedya/rustyfiles">rustyfiles</a>.<br />
-  Color picker, UI-wrapping screen ruler, smooth whole-screen zoom, hold-key shortcut guide, and installed app launcher.
+  A fast, offline desktop utility suite for <a href="https://github.com/gelenmedya/rustyfiles">rustyfiles</a>.<br />
+  Pick colors, measure UI controls, zoom your screen, inspect elements, view shortcuts, and launch apps.
 </p>
 
 <p align="center">

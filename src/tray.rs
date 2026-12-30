@@ -4,11 +4,12 @@
 use crate::instance::WM_APP_TRAY;
 
 pub const TRAY_ICON_ID: u32 = 1;
-pub const TRAY_TOOLTIP: &str = "toolbx+  (Pick / Ruler / Launcher)";
+pub const TRAY_TOOLTIP: &str = "hasp  (Pick / Ruler / Zoom / Pin / Launcher)";
 
 pub const MENU_PICK: u32 = 1;
 pub const MENU_RULER: u32 = 2;
 pub const MENU_ZOOM: u32 = 6;
+pub const MENU_PIN: u32 = 7;
 pub const MENU_LAUNCH: u32 = 3;
 pub const MENU_SETTINGS: u32 = 4;
 pub const MENU_QUIT: u32 = 5;
@@ -18,6 +19,7 @@ pub enum TrayCommand {
     Pick,
     Ruler,
     Zoom,
+    Pin,
     Launch,
     Settings,
     Quit,
@@ -138,14 +140,16 @@ pub fn show_tray_menu(
     let l_pick = wide(&format!("Pick Color\t{hk_pick}"));
     let l_ruler = wide(&format!("Ruler / Crosshair\t{hk_ruler}"));
     let l_zoom = wide(&format!("Screen Zoom\t{hk_zoom}"));
+    let l_pin = wide("Element Pin");
     let l_launch = wide(&format!("Shortcuts Palette\t{hk_launch}"));
     let l_settings = wide("Settings…");
-    let l_quit = wide("Quit toolbx+");
+    let l_quit = wide("Quit hasp");
 
     let ok = unsafe {
         AppendMenuW(menu, MF_STRING, MENU_PICK as usize, PCWSTR(l_pick.as_ptr()))
             .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_RULER as usize, PCWSTR(l_ruler.as_ptr())))
             .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_ZOOM as usize, PCWSTR(l_zoom.as_ptr())))
+            .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_PIN as usize, PCWSTR(l_pin.as_ptr())))
             .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_LAUNCH as usize, PCWSTR(l_launch.as_ptr())))
             .and_then(|()| AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()))
             .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, PCWSTR(l_settings.as_ptr())))
@@ -183,6 +187,7 @@ pub fn show_tray_menu(
         MENU_PICK => Some(TrayCommand::Pick),
         MENU_RULER => Some(TrayCommand::Ruler),
         MENU_ZOOM => Some(TrayCommand::Zoom),
+        MENU_PIN => Some(TrayCommand::Pin),
         MENU_LAUNCH => Some(TrayCommand::Launch),
         MENU_SETTINGS => Some(TrayCommand::Settings),
         MENU_QUIT => Some(TrayCommand::Quit),

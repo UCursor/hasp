@@ -16,6 +16,7 @@ pub const WM_APP_HOLD_SHOW: u32 = 0x8000 + 9;
 pub const WM_APP_HOLD_HIDE: u32 = 0x8000 + 10;
 pub const WM_APP_ACTION: u32 = 0x8000 + 11;
 pub const WM_APP_DO_ONBOARDING: u32 = 0x8000 + 12;
+pub const WM_APP_DO_PIN: u32 = 0x8000 + 13;
 
 pub const REMOTE_REPLY_STAY: isize = 0;
 pub const REMOTE_REPLY_TAKEOVER: isize = 1;
@@ -30,6 +31,7 @@ pub const REMOTE_CMD_QUIT: u32 = 7;
 pub const REMOTE_CMD_UNINSTALL: u32 = 8;
 pub const REMOTE_CMD_ZOOM: u32 = 9;
 pub const REMOTE_CMD_ONBOARDING: u32 = 10;
+pub const REMOTE_CMD_PIN: u32 = 11;
 
 pub fn host_class_wide() -> Vec<u16> {
     HOST_CLASS_NAME.encode_utf16().chain(std::iter::once(0)).collect()
@@ -41,6 +43,7 @@ pub fn encode_command(cmd: Command) -> u32 {
         Command::Pick => REMOTE_CMD_PICK,
         Command::Measure => REMOTE_CMD_MEASURE,
         Command::Zoom => REMOTE_CMD_ZOOM,
+        Command::Pin => REMOTE_CMD_PIN,
         Command::Launch => REMOTE_CMD_LAUNCH,
         Command::Settings => REMOTE_CMD_SETTINGS,
         Command::Onboarding => REMOTE_CMD_ONBOARDING,
@@ -56,6 +59,7 @@ pub fn decode_command(code: u32) -> Option<Command> {
         REMOTE_CMD_PICK => Some(Command::Pick),
         REMOTE_CMD_MEASURE => Some(Command::Measure),
         REMOTE_CMD_ZOOM => Some(Command::Zoom),
+        REMOTE_CMD_PIN => Some(Command::Pin),
         REMOTE_CMD_LAUNCH => Some(Command::Launch),
         REMOTE_CMD_SETTINGS => Some(Command::Settings),
         REMOTE_CMD_ONBOARDING => Some(Command::Onboarding),

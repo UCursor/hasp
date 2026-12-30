@@ -2,7 +2,8 @@
 
 use crate::color_core::ColorFormat;
 use crate::hotkey::{
-    DEFAULT_HOTKEY_LAUNCH, DEFAULT_HOTKEY_PICK, DEFAULT_HOTKEY_RULER, DEFAULT_HOTKEY_ZOOM,
+    DEFAULT_HOTKEY_LAUNCH, DEFAULT_HOTKEY_PICK, DEFAULT_HOTKEY_PIN, DEFAULT_HOTKEY_RULER,
+    DEFAULT_HOTKEY_ZOOM,
 };
 use crate::launch_spec::{LaunchEntry, LaunchKind, validate_entry};
 use crate::measure::Unit;
@@ -24,6 +25,8 @@ pub struct Config {
     pub enable_zoom_hotkey: bool,
     #[serde(default = "default_true")]
     pub enable_launch_hotkey: bool,
+    #[serde(default = "default_true")]
+    pub enable_pin_hotkey: bool,
     #[serde(default = "default_pick_hotkey")]
     pub hotkey_pick: String,
     #[serde(default = "default_ruler_hotkey")]
@@ -32,6 +35,12 @@ pub struct Config {
     pub hotkey_launch: String,
     #[serde(default = "default_zoom_hotkey")]
     pub hotkey_zoom: String,
+    #[serde(default = "default_pin_hotkey")]
+    pub hotkey_pin: String,
+    #[serde(default = "default_pin_density")]
+    pub pin_density: String,
+    #[serde(default = "default_true")]
+    pub pin_save_crops: bool,
     #[serde(default = "default_color_format")]
     pub color_format: String,
     #[serde(default = "default_ruler_unit")]
@@ -68,6 +77,8 @@ fn default_pick_hotkey() -> String { DEFAULT_HOTKEY_PICK.to_string() }
 fn default_ruler_hotkey() -> String { DEFAULT_HOTKEY_RULER.to_string() }
 fn default_launch_hotkey() -> String { DEFAULT_HOTKEY_LAUNCH.to_string() }
 fn default_zoom_hotkey() -> String { DEFAULT_HOTKEY_ZOOM.to_string() }
+fn default_pin_hotkey() -> String { DEFAULT_HOTKEY_PIN.to_string() }
+fn default_pin_density() -> String { "style".to_string() }
 fn default_color_format() -> String { ColorFormat::HexLower.id().to_string() }
 fn default_ruler_unit() -> String { Unit::Px.id().to_string() }
 fn default_true() -> bool { true }
@@ -84,10 +95,14 @@ impl Default for Config {
             enable_ruler_hotkey: true,
             enable_zoom_hotkey: true,
             enable_launch_hotkey: true,
+            enable_pin_hotkey: true,
             hotkey_pick: default_pick_hotkey(),
             hotkey_ruler: default_ruler_hotkey(),
             hotkey_launch: default_launch_hotkey(),
             hotkey_zoom: default_zoom_hotkey(),
+            hotkey_pin: default_pin_hotkey(),
+            pin_density: default_pin_density(),
+            pin_save_crops: true,
             color_format: default_color_format(),
             ruler_unit: default_ruler_unit(),
             ruler_angle_snap: true,
@@ -117,6 +132,9 @@ impl Config {
     pub fn parsed_preset(&self) -> crate::look::StylePreset {
         crate::look::StylePreset::parse(&self.style_preset)
     }
+    pub fn parsed_pin_density(&self) -> crate::pin_core::PinDensity {
+        crate::pin_core::PinDensity::parse(&self.pin_density)
+    }
     pub fn clamped_zoom(&self) -> u8 {
         if self.loupe_zoom == 0 { 12 } else { self.loupe_zoom.clamp(6, 24) }
     }
@@ -140,6 +158,7 @@ impl Config {
         if !raw.contains("enable_ruler_hotkey") { cfg.enable_ruler_hotkey = true; }
         if !raw.contains("enable_zoom_hotkey") { cfg.enable_zoom_hotkey = true; }
         if !raw.contains("enable_launch_hotkey") { cfg.enable_launch_hotkey = true; }
+        if !raw.contains("pin_save_crops") { cfg.pin_save_crops = true; }
         cfg.show_toast = false; // No ugly Windows balloon notifications!
         cfg
     }

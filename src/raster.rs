@@ -647,21 +647,33 @@ impl Canvas {
                 self.fill_circle_aa(cx - s * 0.72, cy + s * 0.72, t * 0.42, color, alpha);
             }
             IconKind::Ruler => {
-                // Crisp minimal caliper / ruler bar with clear end ticks.
-                let y = cy + s * 0.22;
-                self.draw_line_aa(cx - s * 0.80, y, cx + s * 0.80, y, t, color, alpha);
-                self.draw_line_aa(cx - s * 0.80, y - s * 0.56, cx - s * 0.80, y, t, color, alpha);
-                self.draw_line_aa(cx + s * 0.80, y - s * 0.56, cx + s * 0.80, y, t, color, alpha);
-                self.draw_line_aa(cx, y - s * 0.40, cx, y, t * 0.9, color, alpha);
-                self.draw_line_aa(cx - s * 0.40, y - s * 0.26, cx - s * 0.40, y, t * 0.85, color, alpha * 0.8);
-                self.draw_line_aa(cx + s * 0.40, y - s * 0.26, cx + s * 0.40, y, t * 0.85, color, alpha * 0.8);
+                // Crisp horizontal ruler body with balanced top ticks.
+                let l = (cx - s * 0.76).round() as i32;
+                let tp = (cy - s * 0.34).round() as i32;
+                let rw = (s * 1.52).round() as i32;
+                let rh = (s * 0.68).round() as i32;
+                self.stroke_squircle(l, tp, rw, rh, 2.2, t, color, alpha);
+                let top_y = cy - s * 0.34;
+                self.draw_line_aa(cx - s * 0.42, top_y, cx - s * 0.42, top_y + s * 0.30, t * 0.9, color, alpha);
+                self.draw_line_aa(cx, top_y, cx, top_y + s * 0.40, t * 0.95, color, alpha);
+                self.draw_line_aa(cx + s * 0.42, top_y, cx + s * 0.42, top_y + s * 0.30, t * 0.9, color, alpha);
             }
             IconKind::Zoom => {
-                // Crisp minimal magnifier lens + handle (clean at 14px!).
-                let lx = cx - s * 0.16;
-                let ly = cy - s * 0.16;
+                // Crisp magnifier lens with centered `+` plus handle.
+                let lx = cx - s * 0.14;
+                let ly = cy - s * 0.14;
                 self.stroke_circle_aa(lx, ly, s * 0.56, t, color, alpha);
-                self.draw_line_aa(lx + s * 0.40, ly + s * 0.40, cx + s * 0.78, cy + s * 0.78, t * 1.15, color, alpha);
+                let arm = s * 0.24;
+                self.draw_line_aa(lx - arm, ly, lx + arm, ly, t * 0.9, color, alpha);
+                self.draw_line_aa(lx, ly - arm, lx, ly + arm, t * 0.9, color, alpha);
+                self.draw_line_aa(lx + s * 0.40, ly + s * 0.40, cx + s * 0.78, cy + s * 0.78, t * 1.2, color, alpha);
+            }
+            IconKind::Pin => {
+                // Crisp angled pushpin glyph (unmistakable at 14px-18px everywhere).
+                self.fill_circle_aa(cx + s * 0.36, cy - s * 0.36, s * 0.28, color, alpha);
+                self.draw_line_aa(cx + s * 0.02, cy - s * 0.44, cx + s * 0.44, cy - s * 0.02, t * 1.15, color, alpha);
+                self.draw_line_aa(cx - s * 0.14, cy - s * 0.16, cx + s * 0.16, cy + s * 0.14, t * 1.05, color, alpha);
+                self.draw_line_aa(cx, cy, cx - s * 0.66, cy + s * 0.66, t * 1.15, color, alpha);
             }
             IconKind::Info => {
                 self.stroke_circle_aa(cx, cy, s * 0.70, t, color, alpha);
@@ -804,6 +816,7 @@ pub enum IconKind {
     Picker,
     Ruler,
     Zoom,
+    Pin,
     Launcher,
     History,
     Settings,
