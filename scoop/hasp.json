@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/UCursor/hasp/releases/download/v0.7.1/hasp-windows-x86_64.zip",
-      "hash": "0bd473c718b4e691015cd9422b41e96ebc98ba43292621134698818e22d9a40e"
+      "hash": "f68e4a500634c5c09ad2dd1c186823e77528f340399fe1546413f84d8c52f5ea"
     }
   },
   "bin": "hasp.exe",
