@@ -66,7 +66,7 @@ use instance::{
     REMOTE_REPLY_STAY, REMOTE_REPLY_TAKEOVER, SendOutcome, WM_APP_DO_LAUNCH, WM_APP_DO_MEASURE,
     WM_APP_DO_ONBOARDING, WM_APP_DO_PICK, WM_APP_DO_PIN, WM_APP_DO_SETTINGS, WM_APP_DO_ZOOM,
     WM_APP_LOOK_CHANGED, WM_APP_REMOTE, WM_APP_TRAY, decode_command, host_class_wide, send_remote,
-    wait_for_host_gone,
+    stop_legacy_host_if_running, wait_for_host_gone,
 };
 #[cfg(windows)]
 use launch_spec::LaunchEntry;
@@ -109,8 +109,10 @@ fn main() {
                 return;
             }
         } else if matches!(parsed.command, Command::Quit) {
+            let _ = stop_legacy_host_if_running(my_ver);
             return;
         }
+        let _ = stop_legacy_host_if_running(my_ver);
         run_host(parsed.command, parsed.theme, parsed.tab);
     }
     #[cfg(target_os = "macos")]
